@@ -375,4 +375,9 @@
     <string name="eq_save">저장</string>
     <string name="eq_delete_preset">프리셋 %1$s 삭제</string>
     <string name="instant_mix_loading">비슷한 곡을 찾는 중…</string>
+    <string name="playlist_visibility_public">공개 플레이리스트</string>
+    <string name="playlist_visibility_private">비공개 플레이리스트</string>
+    <string name="playlist_make_public">공개로 설정</string>
+    <string name="playlist_make_private">비공개로 설정</string>
+    <string name="playlist_visibility_update_failed">플레이리스트의 공개 여부를 변경할 수 없습니다</string>
 </resources>

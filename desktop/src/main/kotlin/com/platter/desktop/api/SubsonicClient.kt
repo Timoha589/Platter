@@ -101,6 +101,8 @@ class SubsonicClient(val credentials: Credentials, http: OkHttpClient = defaultH
     suspend fun album(id: String): Album =
         call { it.getAlbum(params, id) }.album ?: throw SubsonicException(SubsonicException.GENERIC, t("No such album"))
 
+    internal suspend fun albumInfo(id: String): AlbumInfo? = call { it.getAlbumInfo2(params, id) }.albumInfo
+
     /** One song by its id - what another program on this machine names when it asks Platter to play something. */
     suspend fun song(id: String): Song =
         call { it.getSong(params, id) }.song ?: throw SubsonicException(SubsonicException.GENERIC, "No such song")
@@ -171,6 +173,10 @@ class SubsonicClient(val credentials: Credentials, http: OkHttpClient = defaultH
 
     suspend fun renamePlaylist(playlistId: String, name: String) {
         call { it.updatePlaylist(params, playlistId, name, null, emptyList(), emptyList()) }
+    }
+
+    suspend fun setPlaylistVisibility(playlistId: String, isPublic: Boolean) {
+        call { it.updatePlaylist(params, playlistId, null, isPublic, emptyList(), emptyList()) }
     }
 
     suspend fun deletePlaylist(playlistId: String) {

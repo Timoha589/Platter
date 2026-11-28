@@ -30,6 +30,7 @@ class SubsonicResponse {
     var artists: ArtistsResult? = null
     var artist: Artist? = null
     var album: Album? = null
+    internal var albumInfo: AlbumInfo? = null
     var song: Song? = null
     var albumList2: AlbumList? = null
     var randomSongs: SongList? = null
@@ -56,6 +57,10 @@ class SubsonicResponse {
     var newestPodcasts: EpisodeList? = null
     var internetRadioStations: RadioList? = null
     var openSubsonicExtensions: List<OpenSubsonicExtension>? = null
+}
+
+internal class AlbumInfo {
+    var musicBrainzId: String? = null
 }
 
 class OpenSubsonicExtension {
@@ -364,6 +369,9 @@ class Playlist {
 
     @SerializedName("public")
     var isPublic: Boolean? = null
+
+    @SerializedName("readonly")
+    var readOnly: Boolean = false
 
     @SerializedName("coverArt")
     var coverArtId: String? = null

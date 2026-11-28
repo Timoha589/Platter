@@ -376,4 +376,9 @@
     <string name="eq_save">Salvar</string>
     <string name="eq_delete_preset">Excluir predefinição %1$s</string>
     <string name="instant_mix_loading">A procurar faixas semelhantes…</string>
+    <string name="playlist_visibility_public">Playlist pública</string>
+    <string name="playlist_visibility_private">Playlist privada</string>
+    <string name="playlist_make_public">Tornar pública</string>
+    <string name="playlist_make_private">Tornar privada</string>
+    <string name="playlist_visibility_update_failed">Não foi possível alterar a visibilidade da playlist</string>
 </resources>

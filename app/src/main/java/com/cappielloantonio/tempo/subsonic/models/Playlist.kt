@@ -28,6 +28,9 @@ open class Playlist(
     @SerializedName("public")
     var isUniversal: Boolean? = null
     @Ignore
+    @SerializedName("readonly")
+    var readOnly: Boolean = false
+    @Ignore
     var songCount: Int = 0
     @ColumnInfo(name = "duration")
     var duration: Long = 0

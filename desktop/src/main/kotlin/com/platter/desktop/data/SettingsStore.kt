@@ -66,6 +66,8 @@ class Settings {
     /** Off stops both "now playing" and the scrobble when a track has been heard. */
     var scrobbling: Boolean = true
 
+    var discordPresenceEnabled: Boolean = false
+
     /** The cap on stream bitrate in kbps, 0 for the original file; and the format to transcode to, null for as stored. */
     var maxBitrate: Int = 0
     var streamFormat: String? = null

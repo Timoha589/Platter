@@ -39,11 +39,10 @@ object AutoMixTimeline {
         }
     }
 
-    data class State(val outgoing: Segment? = null, val incoming: Segment? = null, val incomingPreview: Segment? = null) {
+    data class State(val outgoing: Segment? = null, val incoming: Segment? = null) {
         fun segmentsFor(index: Int, mediaId: String): List<Segment> {
             fun Segment?.matches() = this?.let { it.index == index && it.mediaId == mediaId } == true
-            val entry = incomingPreview.takeIf { it.matches() } ?: incoming.takeIf { it.matches() }
-            return listOfNotNull(entry, outgoing.takeIf { it.matches() })
+            return listOfNotNull(incoming.takeIf { it.matches() }, outgoing.takeIf { it.matches() })
         }
     }
 

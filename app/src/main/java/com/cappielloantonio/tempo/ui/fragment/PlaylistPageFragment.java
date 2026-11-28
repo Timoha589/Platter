@@ -13,10 +13,12 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.SearchView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.LiveData;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.session.MediaBrowser;
@@ -41,6 +43,7 @@ import com.cappielloantonio.tempo.service.MediaManager;
 import com.cappielloantonio.tempo.service.MediaService;
 import com.cappielloantonio.tempo.subsonic.models.Child;
 import com.cappielloantonio.tempo.subsonic.models.Playlist;
+import com.cappielloantonio.tempo.subsonic.models.PlaylistWithSongs;
 import com.cappielloantonio.tempo.ui.activity.MainActivity;
 import com.cappielloantonio.tempo.ui.adapter.SkeletonAdapter;
 import com.cappielloantonio.tempo.ui.adapter.PageActionsAdapter;
@@ -71,6 +74,10 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
     /** The playlist's tracks as last read from the server, in its own order. */
     @Nullable
     private List<Child> songs;
+    private LiveData<PlaylistWithSongs> playlistRequest;
+    private Menu playlistMenu;
+    @Nullable
+    private PlaylistWithSongs playlistDetails;
 
     private ListenableFuture<MediaBrowser> mediaBrowserListenableFuture;
 
@@ -111,7 +118,9 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
 
         searchView.setPadding(-32, 0, 0, 0);
 
+        playlistMenu = menu;
         initMenuOption(menu);
+        updateVisibilityMenu();
     }
 
     @Override
@@ -120,7 +129,7 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
 
         bind = FragmentPlaylistPageBinding.inflate(inflater, container, false);
         View view = bind.getRoot();
-        playlistPageViewModel = new ViewModelProvider(requireActivity()).get(PlaylistPageViewModel.class);
+        playlistPageViewModel = new ViewModelProvider(this).get(PlaylistPageViewModel.class);
 
         init();
         initAppBar();
@@ -147,6 +156,20 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
     public void onDestroyView() {
         super.onDestroyView();
         bind = null;
+        playlistDetails = null;
+        playlistRequest = null;
+        playlistMenu = null;
+    }
+
+    private void updateVisibilityMenu() {
+        if (playlistMenu == null) return;
+        boolean editable = playlistPageViewModel.ownsPlaylist(playlistDetails) && !playlistDetails.getReadOnly();
+        boolean ready = playlistPageViewModel.getVisibilityChange().getValue() == PlaylistPageViewModel.VisibilityChange.IDLE;
+        Boolean isPublic = editable ? playlistDetails.isUniversal() : null;
+        playlistMenu.findItem(R.id.action_make_playlist_public)
+                .setVisible(editable && !Boolean.TRUE.equals(isPublic)).setEnabled(ready);
+        playlistMenu.findItem(R.id.action_make_playlist_private)
+                .setVisible(editable && !Boolean.FALSE.equals(isPublic)).setEnabled(ready);
     }
 
     @Override
@@ -171,6 +194,12 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
             return true;
         } else if (item.getItemId() == R.id.action_unpin_playlist) {
             playlistPageViewModel.setPinned(false);
+            return true;
+        } else if (item.getItemId() == R.id.action_make_playlist_public
+                || item.getItemId() == R.id.action_make_playlist_private) {
+            if (playlistDetails != null) {
+                playlistPageViewModel.changeVisibility(playlistDetails, item.getItemId() == R.id.action_make_playlist_public);
+            }
             return true;
         }
 
@@ -198,7 +227,7 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
 
         bind.playlistNameLabel.setText(playlistPageViewModel.getPlaylist().getName());
         Playlist playlist = playlistPageViewModel.getPlaylist();
-        bind.playlistCaptionLabel.setText(MusicUtil.getPlaylistCaption(requireContext(), playlist.getSongCount(), playlist.getDuration()));
+        showPlaylistCaption(playlist.getSongCount(), playlist.getDuration());
 
         bind.animToolbar.setNavigationOnClickListener(v -> {
             hideKeyboard(v);
@@ -337,22 +366,34 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
                 skeletonAdapter = new SkeletonAdapter(R.layout.skeleton_item_row, 10),
                 songHorizontalAdapter));
 
-        loadSongs();
+        loadPlaylist();
+        playlistPageViewModel.getVisibilityChange().observe(getViewLifecycleOwner(), change -> {
+            if (change == PlaylistPageViewModel.VisibilityChange.SAVED) {
+                loadPlaylist();
+                playlistPageViewModel.acknowledgeVisibilityChange();
+            } else if (change == PlaylistPageViewModel.VisibilityChange.FAILED) {
+                Toast.makeText(requireContext(), R.string.playlist_visibility_update_failed, Toast.LENGTH_SHORT).show();
+                playlistPageViewModel.acknowledgeVisibilityChange();
+            }
+            updateVisibilityMenu();
+        });
 
         // A track taken out of the playlist from its own menu is taken out on
         // the server; this is the page hearing about it and reading the
         // playlist back.
-        getParentFragmentManager().setFragmentResultListener(Constants.PLAYLIST_EDITED, getViewLifecycleOwner(), (key, result) -> loadSongs());
+        getParentFragmentManager().setFragmentResultListener(Constants.PLAYLIST_EDITED, getViewLifecycleOwner(), (key, result) -> loadPlaylist());
     }
 
-    private void loadSongs() {
-        /*
-         * One request feeds the list, the buttons and the mosaic. Each used to
-         * ask the server for the playlist on its own - three reads of it per
-         * visit - and the mosaic's observer was tied to the activity, so every
-         * visit left one more behind.
-         */
-        playlistPageViewModel.getPlaylistSongLiveList().observe(getViewLifecycleOwner(), songs -> {
+    private void loadPlaylist() {
+        if (playlistRequest != null) playlistRequest.removeObservers(getViewLifecycleOwner());
+        playlistDetails = null;
+        updateVisibilityMenu();
+        playlistRequest = playlistPageViewModel.getPlaylistDetails();
+        playlistRequest.observe(getViewLifecycleOwner(), details -> {
+            playlistDetails = details;
+            updateVisibilityMenu();
+            List<Child> songs = details == null ? null : details.getEntries();
+            if (details != null && songs == null) songs = Collections.emptyList();
             this.songs = songs;
 
             skeletonAdapter.hide();
@@ -362,12 +403,28 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
 
             // A playlist read back from the local pins carries no count or
             // length, which showed as "0 tracks"; the list itself has both.
-            if (songs != null && bind != null) {
+            if (songs != null) {
                 long seconds = 0;
                 for (Child song : songs) seconds += song.getDuration() != null ? song.getDuration() : 0;
-                bind.playlistCaptionLabel.setText(MusicUtil.getPlaylistCaption(requireContext(), songs.size(), seconds));
+                showPlaylistCaption(songs.size(), seconds);
+            } else {
+                Playlist playlist = playlistPageViewModel.getPlaylist();
+                showPlaylistCaption(playlist.getSongCount(), playlist.getDuration());
             }
         });
+    }
+
+    private void showPlaylistCaption(int songCount, long duration) {
+        String caption = MusicUtil.getPlaylistCaption(requireContext(), songCount, duration);
+        Boolean isPublic = playlistPageViewModel.ownsPlaylist(playlistDetails) ? playlistDetails.isUniversal() : null;
+        if (isPublic == null) {
+            bind.playlistCaptionLabel.setText(caption);
+            bind.playlistCaptionLabel.setContentDescription(null);
+        } else {
+            bind.playlistCaptionLabel.setText(caption + "\u00a0\u00a0" + (isPublic ? "🔓" : "🔒"));
+            int label = isPublic ? R.string.playlist_visibility_public : R.string.playlist_visibility_private;
+            bind.playlistCaptionLabel.setContentDescription(caption + ". " + getString(label));
+        }
     }
 
     private void initializeMediaBrowser() {

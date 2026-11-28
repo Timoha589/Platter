@@ -48,6 +48,10 @@ data class PlayerState(
     val upcomingOverlap: TimelineOverlap? = null,
     /** The incoming overlap on the current track's timeline, retained after the mix. */
     val incomingOverlap: TimelineOverlap? = null,
+    /** Monotonic time of the current pause, absent when playback is running or stopped. */
+    val pausedAtNanos: Long? = null,
+    /** Changes when the playback clock needs a new anchor, including seeks and resumes. */
+    val timelineRevision: Long = 0,
 ) {
     val current: Song? get() = queue.current
     val autoMixTransition: FadeTransition? get() = fadeTransition?.takeIf { it.mode == FadeMode.AutoMix }
@@ -271,7 +275,7 @@ class PlayerController(
         }
     }
 
-    private fun fail(message: String) = _state.update { it.copy(error = message, isPlaying = false) }
+    private fun fail(message: String) = _state.update { it.copy(error = message, isPlaying = false, pausedAtNanos = null) }
 
     private val events = object : MediaPlayerEventAdapter() {
         override fun playing(mediaPlayer: MediaPlayer) {
@@ -291,13 +295,14 @@ class PlayerController(
                 return
             }
             if (mediaPlayer !== player) return
-            _state.update { it.copy(isPlaying = false) }
+            val pausedAt = System.nanoTime()
+            _state.update { if (it.isPlaying) it.copy(isPlaying = false, pausedAtNanos = pausedAt) else it }
             listen?.pause(System.currentTimeMillis())
         }
 
         override fun stopped(mediaPlayer: MediaPlayer) {
             if (mediaPlayer !== player) return
-            _state.update { it.copy(isPlaying = false) }
+            _state.update { it.copy(isPlaying = false, pausedAtNanos = null) }
             listen?.pause(System.currentTimeMillis())
         }
 
@@ -317,7 +322,9 @@ class PlayerController(
             failed = true
             val song = state.value.current
             AppLog.error("A track could not be played: ${song?.title} (id ${song?.id}), from ${song?.let(urlFor)?.substringBefore('?')}")
-            _state.update { it.copy(isPlaying = false, error = t("This track could not be played."), upcomingOverlap = null) }
+            _state.update {
+                it.copy(isPlaying = false, error = t("This track could not be played."), upcomingOverlap = null, pausedAtNanos = null)
+            }
             command { abortFade() }
         }
 
@@ -361,7 +368,14 @@ class PlayerController(
     }
 
     private fun nowPlaying() {
-        _state.update { it.copy(isPlaying = true, error = null) }
+        _state.update {
+            it.copy(
+                isPlaying = true,
+                error = null,
+                pausedAtNanos = null,
+                timelineRevision = if (it.pausedAtNanos == null) it.timelineRevision else it.timelineRevision + 1,
+            )
+        }
         listen?.resume(System.currentTimeMillis()) ?: return
         val id = state.value.current?.id ?: return
         scope.launch { runCatching { scrobble(id, false, null) } }
@@ -384,6 +398,7 @@ class PlayerController(
                 fadeTransition = state.fadeTransition.takeIf { sameTrack },
                 upcomingOverlap = overlap,
                 incomingOverlap = state.incomingOverlap.takeIf { sameTrack },
+                pausedAtNanos = state.pausedAtNanos.takeIf { sameTrack },
             )
         }
     }
@@ -510,7 +525,13 @@ class PlayerController(
         if (preparedMix != null || autoMixOn && preparedFade != null) dropPrewarm()
         if (restoredPosition != null) restoredPosition = ms
         player?.controls()?.setTime(ms)
-        _state.update { s -> s.copy(positionMs = ms, upcomingOverlap = s.upcomingOverlap?.takeIf { ms <= it.rangeMs.first - 1_000 }) }
+        _state.update { s ->
+            s.copy(
+                positionMs = ms,
+                upcomingOverlap = s.upcomingOverlap?.takeIf { ms <= it.rangeMs.first - 1_000 },
+                timelineRevision = s.timelineRevision + 1,
+            )
+        }
         // Going back to the start of a track that has counted is a new play.
         if (ms < ListenTracker.RESTART_WITHIN_MS) listen = listen?.let { if (it.counted) it.startOver(System.currentTimeMillis()) else it }
     }
@@ -618,7 +639,9 @@ class PlayerController(
             player?.controls()?.stop()
             started++
             playbackVolumePending = false
-            _state.update { it.copy(isPlaying = false, positionMs = 0, upcomingOverlap = null, incomingOverlap = null) }
+            _state.update {
+                it.copy(isPlaying = false, positionMs = 0, upcomingOverlap = null, incomingOverlap = null, pausedAtNanos = null)
+            }
             return
         }
         if (auto && autoMixOn && Crossfade.plan(queue, before.durationMs, crossfadeMs) != null) {
@@ -640,7 +663,7 @@ class PlayerController(
         abortFade(restoreVolume = false)
         dropPrewarm()
         plannedFor = null
-        _state.update { it.copy(upcomingOverlap = null, incomingOverlap = null) }
+        _state.update { it.copy(upcomingOverlap = null, incomingOverlap = null, pausedAtNanos = null) }
         restoredPosition = null
         started++
         failed = false
@@ -662,7 +685,9 @@ class PlayerController(
         val durationMs = (song.duration ?: 0) * 1000L
         // Only music is scrobbled: a podcast episode or a live station is not a play the server counts.
         listen = if (song.isMusic) ListenTracker(song.id.orEmpty(), durationMs) else null
-        _state.update { it.copy(positionMs = startMs, durationMs = durationMs, error = null) }
+        _state.update {
+            it.copy(positionMs = startMs, durationMs = durationMs, error = null, timelineRevision = it.timelineRevision + 1)
+        }
         val prepared = if (startMs > 0) p.media().prepare(url, ":start-time=${startMs / 1000.0}") else p.media().prepare(url)
         applyPlaybackVolume(p)
         if (prepared) p.controls().play()
@@ -1078,6 +1103,7 @@ class PlayerController(
                 fadeTransition = FadeTransition(before.current?.coverArtId, fadeMode),
                 upcomingOverlap = null,
                 incomingOverlap = incomingOverlap,
+                timelineRevision = it.timelineRevision + 1,
             )
         }
 

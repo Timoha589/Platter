@@ -49,6 +49,10 @@ import com.platter.desktop.offline.Downloader
 import com.platter.desktop.offline.Source
 import com.platter.desktop.data.Secrets
 import com.platter.desktop.data.SettingsStore
+import com.platter.desktop.data.WindowsStartup
+import com.platter.desktop.discord.DiscordArtwork
+import com.platter.desktop.discord.DiscordPresence
+import com.platter.desktop.discord.WindowsDiscordPipe
 import com.platter.desktop.log.AppLog
 import com.platter.desktop.player.PlayerController
 import com.platter.desktop.player.TransitionMode
@@ -348,6 +352,14 @@ class AppController(
         return !owner.equals(client?.credentials?.username, ignoreCase = true)
     }
 
+    fun ownsPlaylist(playlist: Playlist): Boolean =
+        !playlist.owner.isNullOrBlank() && !isOthers(playlist)
+
+    private val playlistVisibilityUpdates = mutableStateMapOf<Pair<SubsonicClient, String>, Unit>()
+
+    fun isChangingPlaylistVisibility(id: String): Boolean =
+        client?.let { (it to id) in playlistVisibilityUpdates } == true
+
     /** Whether the sidebar's public list is folded away; remembered across restarts. */
     var publicCollapsed by mutableStateOf(saved.publicPlaylistsCollapsed)
         private set
@@ -358,7 +370,7 @@ class AppController(
         store.update { publicPlaylistsCollapsed = value }
     }
 
-    /** Bumped whenever a playlist's songs or name change, so the page showing it loads again. */
+    /** Bumped whenever a playlist changes, so the page showing it loads again. */
     var playlistVersion by mutableStateOf(0)
         private set
 
@@ -1305,6 +1317,23 @@ class AppController(
         }
     }
 
+    fun changePlaylistVisibility(playlist: Playlist, isPublic: Boolean) {
+        val library = client ?: return
+        val id = playlist.id ?: return
+        if (!ownsPlaylist(playlist) || playlist.readOnly || isChangingPlaylistVisibility(id)) return
+
+        val update = library to id
+        playlistVisibilityUpdates[update] = Unit
+        act(t("Could not change playlist visibility")) {
+            try {
+                library.setPlaylistVisibility(id, isPublic)
+                if (client === library) playlistChanged()
+            } finally {
+                playlistVisibilityUpdates.remove(update)
+            }
+        }
+    }
+
     fun deletePlaylist(playlist: Playlist) {
         val id = playlist.id ?: return
         act(t("Could not delete the playlist")) {
@@ -1360,6 +1389,37 @@ class AppController(
     }
 
     // --- settings -----------------------------------------------------------------------
+
+    val windowsStartupAvailable: Boolean get() = WindowsStartup.available
+
+    var startsWithWindows by mutableStateOf(runCatching { WindowsStartup.isEnabled() }.getOrDefault(false))
+        private set
+
+    fun changeWindowsStartup(enabled: Boolean) {
+        runCatching { WindowsStartup.setEnabled(enabled) }
+            .onSuccess { startsWithWindows = enabled }
+            .onFailure {
+                AppLog.error("Could not change Windows startup", it)
+                showToast(t("Could not change Windows startup"))
+            }
+    }
+
+    val discordPresenceAvailable: Boolean get() = WindowsDiscordPipe.supported
+
+    var discordPresenceEnabled by mutableStateOf(saved.discordPresenceEnabled)
+        private set
+
+    fun changeDiscordPresence(enabled: Boolean) {
+        if (!enabled) discordPresenceEnabled = false
+        runCatching {
+            store.update { discordPresenceEnabled = enabled }
+        }.onSuccess {
+            discordPresenceEnabled = enabled
+        }.onFailure {
+            AppLog.error("Could not save Discord settings", it)
+            showToast(t("Could not save Discord settings"))
+        }
+    }
 
     fun changeLanguage(tag: String?) {
         language = tag
@@ -1431,6 +1491,10 @@ class AppController(
 
     /** Leaves the queue on the server, if asked to, and lets go of the audio engine. */
     fun shutdown() {
+        discordJob?.let { job ->
+            job.cancel()
+            runBlocking { withTimeoutOrNull(500) { job.join() } }
+        }
         remote?.stop()
         remote = null
         trackCatalogue?.cancel()
@@ -2150,6 +2214,17 @@ class AppController(
     // --- things that run in the background -------------------------------------------------------
 
     private val background = ArrayList<Job>()
+
+    private val discordJob = if (discordPresenceAvailable) scope.launch(Dispatchers.IO) {
+        val discord = DiscordPresence()
+        val artwork = DiscordArtwork()
+        snapshotFlow { client.takeIf { discordPresenceEnabled } }
+            .collectLatest { source ->
+                if (source != null) discord.share(player.state) { albumId ->
+                    artwork.cover(source.albumInfo(albumId)?.musicBrainzId)
+                }
+            }
+    } else null
 
     private fun afterSignIn() {
         flushPending()

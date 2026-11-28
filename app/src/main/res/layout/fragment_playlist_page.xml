@@ -103,6 +103,7 @@
                 <TextView
                     android:id="@+id/playlist_caption_label"
                     style="@style/PageHeaderCaption"
+                    android:accessibilityLiveRegion="polite"
                     android:text="@string/label_role_playlist" />
             </LinearLayout>
 

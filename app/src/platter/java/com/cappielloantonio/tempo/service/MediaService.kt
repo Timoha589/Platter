@@ -48,6 +48,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
     private lateinit var automotiveRepository: AutomotiveRepository
     private val songRepository = SongRepository()
     private lateinit var player: ExoPlayer
+    private lateinit var localSessionPlayer: AutoMixSessionPlayer
     private lateinit var castPlayer: CastPlayer
     private lateinit var mediaLibrarySession: MediaLibrarySession
     private lateinit var librarySessionCallback: MediaLibrarySessionCallback
@@ -216,12 +217,18 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
                 FLAG_IMMUTABLE or FLAG_UPDATE_CURRENT
         )
 
+        localSessionPlayer = AutoMixSessionPlayer(resumingOnSkip(player))
         mediaLibrarySession =
-                MediaLibrarySession.Builder(this, resumingOnSkip(player), createLibrarySessionCallback())
+                MediaLibrarySession.Builder(this, localSessionPlayer, createLibrarySessionCallback())
                         .setSessionActivity(sessionActivityPendingIntent)
                         // Artwork from the copy kept with a download, so the notification has it offline too.
                         .setBitmapLoader(CacheBitmapLoader(CoverBitmapLoader(this)))
                         .build()
+        localSessionPlayer.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                librarySessionCallback.refreshCustomLayout(mediaLibrarySession)
+            }
+        })
     }
 
     private fun createLibrarySessionCallback(): MediaLibrarySession.Callback {
@@ -239,7 +246,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
         player.addListener(scrobbleTracker)
 
         // Overlaps the end of a track with the start of the next one.
-        crossfader = Crossfader(player, playerEqualizer, ::newHelperPlayer) {
+        crossfader = Crossfader(player, playerEqualizer, ::newHelperPlayer, localSessionPlayer) {
             !(this::castPlayer.isInitialized && castPlayer.isCastSessionAvailable)
         }
 
@@ -265,14 +272,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
                 // up in a paused queue is not yet, and waits for play.
                 if (player.playWhenReady) SmartDownloads.onListening(this@MediaService, mediaItem)
 
-                // The notification's favourite button belongs to the track, not
-                // to the session, so it is redrawn for each new one...
-                librarySessionCallback.refreshCustomLayout(mediaLibrarySession)
-
-                // ...first from what the queue knows, then from the server,
-                // whether or not the app is open - favoriteObserver redraws it
-                // if the answer differs. Only for library tracks, and not
-                // offline, where there is no one to ask.
+                // Refresh the queued favourite state from the server when online.
                 val extras = mediaItem.mediaMetadata.extras
                 val id = extras?.getString("id")
                 if (id != null && extras.getString("type") == Constants.MEDIA_TYPE_MUSIC && !NetworkUtil.isOffline()) {
@@ -387,7 +387,8 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
     private fun setPlayer(oldPlayer: Player?, newPlayer: Player) {
         if (oldPlayer === newPlayer) return
         oldPlayer?.stop()
-        mediaLibrarySession.player = resumingOnSkip(newPlayer)
+        val sessionPlayer = if (newPlayer === player) localSessionPlayer else resumingOnSkip(newPlayer)
+        if (mediaLibrarySession.player !== sessionPlayer) mediaLibrarySession.player = sessionPlayer
     }
 
     /*

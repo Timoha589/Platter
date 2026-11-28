@@ -236,6 +236,11 @@
     <string name="menu_sort_least_recently_starred">Давно отмеченный</string>
     <string name="menu_sort_year">Год</string>
     <string name="menu_pin_button">Добавить на главный экран</string>
+    <string name="playlist_visibility_public">Публичный плейлист</string>
+    <string name="playlist_visibility_private">Приватный плейлист</string>
+    <string name="playlist_make_public">Сделать публичным</string>
+    <string name="playlist_make_private">Сделать приватным</string>
+    <string name="playlist_visibility_update_failed">Не удалось изменить видимость плейлиста</string>
     <string name="menu_unpin_button">Убрать с главного экрана</string>
     <string name="player_download_button">Скачать трек</string>
     <string name="player_download_button_downloaded">Удалить загрузку</string>

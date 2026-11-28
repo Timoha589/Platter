@@ -9,7 +9,7 @@
     android:layout_height="wrap_content"
     android:layout_marginStart="@dimen/content_gutter"
     android:layout_marginEnd="@dimen/content_gutter"
-    android:background="@drawable/bg_settings_group_single"
+    android:background="@drawable/bg_settings_group_middle"
     android:orientation="vertical"
     android:paddingStart="@dimen/spacing_16"
     android:paddingTop="@dimen/settings_row_padding_vertical"

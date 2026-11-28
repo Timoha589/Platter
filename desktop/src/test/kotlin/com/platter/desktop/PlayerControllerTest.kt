@@ -168,15 +168,19 @@ class PlayerControllerTest {
             assertTrue(counted.queryParameter("time")!!.toLong() > 0)
 
             // The track runs out and the queue moves on by itself.
-            waitFor(what = "the second track") { player.state.value.current?.id == "s0-2" && player.state.value.isPlaying }
-            // "Playing" can still be left over from the track before while the next one is being asked for.
             waitFor(what = "the second track to be streamed") { fake.requestsTo("stream").any { it.queryParameter("id") == "s0-2" } }
+            // The request can reach the server before VLC starts playing the second track.
+            waitFor(what = "the second track to play") {
+                player.state.value.let { it.current?.id == "s0-2" && it.isPlaying && it.positionMs > 0 }
+            }
 
             // Pause, resume, and a manual skip.
             player.toggle()
-            waitFor(what = "pause") { !player.state.value.isPlaying }
+            waitFor(what = "pause") { player.state.value.let { !it.isPlaying && it.pausedAtNanos != null } }
+            val pausedTimeline = player.state.value.timelineRevision
             player.toggle()
-            waitFor(what = "resume") { player.state.value.isPlaying }
+            waitFor(what = "resume") { player.state.value.let { it.isPlaying && it.pausedAtNanos == null } }
+            assertEquals(pausedTimeline + 1, player.state.value.timelineRevision)
             player.next()
             waitFor(what = "the third track") { player.state.value.current?.id == "s0-3" }
         } finally {

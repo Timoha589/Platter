@@ -374,4 +374,9 @@
     <string name="eq_save">Enregistrer</string>
     <string name="eq_delete_preset">Supprimer le préréglage %1$s</string>
     <string name="instant_mix_loading">Recherche de titres similaires…</string>
+    <string name="playlist_visibility_public">Playlist publique</string>
+    <string name="playlist_visibility_private">Playlist privée</string>
+    <string name="playlist_make_public">Rendre publique</string>
+    <string name="playlist_make_private">Rendre privée</string>
+    <string name="playlist_visibility_update_failed">Impossible de modifier la visibilité de la playlist</string>
 </resources>

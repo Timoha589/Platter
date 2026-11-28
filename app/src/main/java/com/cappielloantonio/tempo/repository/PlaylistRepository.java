@@ -13,12 +13,14 @@ import com.cappielloantonio.tempo.database.dao.PlaylistDao;
 import com.cappielloantonio.tempo.subsonic.base.ApiResponse;
 import com.cappielloantonio.tempo.subsonic.models.Child;
 import com.cappielloantonio.tempo.subsonic.models.Playlist;
+import com.cappielloantonio.tempo.subsonic.models.PlaylistWithSongs;
 import com.cappielloantonio.tempo.subsonic.models.SubsonicResponse;
 import com.cappielloantonio.tempo.subsonic.utils.ResponseUtil;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Consumer;
 
 import retrofit2.Call;
 import retrofit2.Callback;
@@ -63,37 +65,48 @@ public class PlaylistRepository {
         return listLivePlaylists;
     }
 
-    /* No value until the answer, null on a failure, the tracks (maybe none) otherwise. */
-    public MutableLiveData<List<Child>> getPlaylistSongs(String id) {
-        MutableLiveData<List<Child>> listLivePlaylistSongs = new MutableLiveData<>();
+    /* No value until the answer, null on a failure. */
+    public LiveData<PlaylistWithSongs> getPlaylist(String id) {
+        MutableLiveData<PlaylistWithSongs> playlist = new MutableLiveData<>();
+        fetchPlaylist(id, playlist::setValue);
+        return playlist;
+    }
 
+    public MutableLiveData<List<Child>> getPlaylistSongs(String id) {
+        MutableLiveData<List<Child>> songs = new MutableLiveData<>();
+        fetchPlaylist(id, playlist -> {
+            if (playlist == null) {
+                songs.setValue(null);
+            } else {
+                List<Child> entries = playlist.getEntries();
+                songs.setValue(entries != null ? entries : new ArrayList<>());
+            }
+        });
+        return songs;
+    }
+
+    private void fetchPlaylist(String id, Consumer<PlaylistWithSongs> result) {
         App.getSubsonicClientInstance(false)
                 .getPlaylistClient()
                 .getPlaylist(id)
                 .enqueue(new Callback<ApiResponse>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiResponse> call, @NonNull Response<ApiResponse> response) {
-                        if (response.isSuccessful() && response.body() != null && response.body().getSubsonicResponse().getPlaylist() != null) {
-                            List<Child> songs = response.body().getSubsonicResponse().getPlaylist().getEntries();
-                            listLivePlaylistSongs.setValue(songs != null ? songs : new ArrayList<>());
-                        } else {
-                            listLivePlaylistSongs.setValue(null);
-                        }
+                        SubsonicResponse body = ResponseUtil.body(response);
+                        result.accept(body != null ? body.getPlaylist() : null);
                     }
 
                     @Override
                     public void onFailure(@NonNull Call<ApiResponse> call, @NonNull Throwable t) {
-                        listLivePlaylistSongs.setValue(null);
+                        result.accept(null);
                     }
                 });
-
-        return listLivePlaylistSongs;
     }
 
     public void addSongToPlaylist(String playlistId, ArrayList<String> songsId) {
         App.getSubsonicClientInstance(false)
                 .getPlaylistClient()
-                .updatePlaylist(playlistId, null, true, songsId, null)
+                .updatePlaylist(playlistId, null, null, songsId, null)
                 .enqueue(new Callback<ApiResponse>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiResponse> call, @NonNull Response<ApiResponse> response) {
@@ -171,21 +184,23 @@ public class PlaylistRepository {
                 });
     }
 
-    public void updatePlaylist(String playlistId, String name, Boolean isPublic, ArrayList<String> songIdToAdd, ArrayList<Integer> songIndexToRemove) {
+    public LiveData<Boolean> setPlaylistVisibility(String playlistId, boolean isPublic) {
+        MutableLiveData<Boolean> updated = new MutableLiveData<>();
         App.getSubsonicClientInstance(false)
                 .getPlaylistClient()
-                .updatePlaylist(playlistId, name, isPublic, songIdToAdd, songIndexToRemove)
+                .updatePlaylist(playlistId, null, isPublic, null, null)
                 .enqueue(new Callback<ApiResponse>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiResponse> call, @NonNull Response<ApiResponse> response) {
-
+                        updated.setValue(ResponseUtil.body(response) != null);
                     }
 
                     @Override
                     public void onFailure(@NonNull Call<ApiResponse> call, @NonNull Throwable t) {
-
+                        updated.setValue(false);
                     }
                 });
+        return updated;
     }
 
     /**

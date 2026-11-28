@@ -207,11 +207,17 @@ class FakeSubsonic : AutoCloseable {
     }
 
     /** Playlists as the server holds them: ids of songs, in order. `p1` and `p2` to begin with. */
-    private class FakePlaylist(var name: String, val songs: MutableList<String>, val coverArt: String?, val owner: String = "tim")
+    private class FakePlaylist(
+        var name: String,
+        val songs: MutableList<String>,
+        val coverArt: String?,
+        val owner: String = "tim",
+        var isPublic: Boolean = false,
+    )
 
     /** Another user's public playlist, which a real server lists beside the listener's own. */
     fun addPublicPlaylist(id: String, name: String, owner: String) {
-        synchronized(playlistsState) { playlistsState[id] = FakePlaylist(name, mutableListOf("s3-1"), null, owner) }
+        synchronized(playlistsState) { playlistsState[id] = FakePlaylist(name, mutableListOf("s3-1"), null, owner, isPublic = true) }
     }
 
     private val playlistsState = linkedMapOf(
@@ -232,7 +238,7 @@ class FakeSubsonic : AutoCloseable {
         val p = playlistsState[id] ?: return """{"id":"$id","name":"gone","songCount":0,"duration":0}"""
         val cover = p.coverArt?.let { ""","coverArt":"$it"""" }.orEmpty()
         val entries = if (withSongs) ""","entry":[${p.songs.joinToString(",") { songJsonById(it) }}]""" else ""
-        return """{"id":"$id","name":"${p.name}","owner":"${p.owner}","songCount":${p.songs.size},"duration":${p.songs.size * 200}$cover$entries}"""
+        return """{"id":"$id","name":"${p.name}","owner":"${p.owner}","public":${p.isPublic},"songCount":${p.songs.size},"duration":${p.songs.size * 200}$cover$entries}"""
     }
 
     private fun createPlaylist(url: HttpUrl): MockResponse {
@@ -250,6 +256,7 @@ class FakeSubsonic : AutoCloseable {
     private fun updatePlaylist(url: HttpUrl): MockResponse {
         val playlist = playlistsState[url.queryParameter("playlistId")] ?: return MockResponse().setResponseCode(404)
         url.queryParameter("name")?.let { playlist.name = it }
+        url.queryParameter("public")?.toBooleanStrictOrNull()?.let { playlist.isPublic = it }
         url.queryParameterValues("songIndexToRemove").mapNotNull { it?.toInt() }.sortedDescending().forEach { if (it in playlist.songs.indices) playlist.songs.removeAt(it) }
         playlist.songs += url.queryParameterValues("songIdToAdd").filterNotNull()
         return ok("")

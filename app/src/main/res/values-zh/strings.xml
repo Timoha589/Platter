@@ -409,4 +409,9 @@
     <string name="eq_save">保存</string>
     <string name="eq_delete_preset">删除预设 %1$s</string>
     <string name="instant_mix_loading">正在查找相似曲目…</string>
+    <string name="playlist_visibility_public">公开播放列表</string>
+    <string name="playlist_visibility_private">私密播放列表</string>
+    <string name="playlist_make_public">设为公开</string>
+    <string name="playlist_make_private">设为私密</string>
+    <string name="playlist_visibility_update_failed">无法更改播放列表的可见性</string>
 </resources>

@@ -32,6 +32,9 @@ interface SubsonicService {
     @GET("getAlbum")
     suspend fun getAlbum(@QueryMap params: Map<String, String>, @Query("id") id: String): ApiResponse
 
+    @GET("getAlbumInfo2")
+    suspend fun getAlbumInfo2(@QueryMap params: Map<String, String>, @Query("id") id: String): ApiResponse
+
     @GET("getSong")
     suspend fun getSong(@QueryMap params: Map<String, String>, @Query("id") id: String): ApiResponse
 

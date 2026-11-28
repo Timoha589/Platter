@@ -106,6 +106,19 @@ fun SettingsScreen(app: AppController) {
             }
         }
 
+        if (app.windowsStartupAvailable) {
+            Group(t("Startup")) {
+                val title = t("Start with Windows")
+                Setting(title, t("Open Platter automatically when you sign in to Windows.")) {
+                    Toggle(
+                        app.startsWithWindows,
+                        modifier = Modifier.semantics { contentDescription = title },
+                        onChange = app::changeWindowsStartup,
+                    )
+                }
+            }
+        }
+
         Group(t("Account")) {
             Setting(t("Signed in"), t("%s on %s", app.client?.credentials?.username.orEmpty(), app.client?.credentials?.serverUrl.orEmpty())) {
                 OutlinedPill(t("Sign out")) { app.signOut() }
@@ -160,6 +173,22 @@ fun SettingsScreen(app: AppController) {
             if (app.syncQueue) {
                 Setting(t("Offer to resume for"), t("How long the offer to pick up a saved queue stays on screen after Platter starts.")) {
                     Choice(SYNC_SECONDS, app.syncSeconds, { t("%d s", it) }) { app.changeSyncSeconds(it) }
+                }
+            }
+        }
+
+        if (app.discordPresenceAvailable) {
+            Group("Discord") {
+                val title = t("Show music on my Discord profile")
+                Setting(
+                    title,
+                    t("Show the track and artist while music is playing and Discord is open."),
+                ) {
+                    Toggle(
+                        app.discordPresenceEnabled,
+                        modifier = Modifier.semantics { contentDescription = title },
+                        onChange = app::changeDiscordPresence,
+                    )
                 }
             }
         }
@@ -342,10 +371,11 @@ private fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onPi
 }
 
 @Composable
-private fun Toggle(on: Boolean, onChange: (Boolean) -> Unit) {
+private fun Toggle(on: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
     Switch(
         checked = on,
         onCheckedChange = onChange,
+        modifier = modifier,
         colors = SwitchDefaults.colors(
             checkedThumbColor = PlatterColors.Black,
             checkedTrackColor = PlatterColors.Green,

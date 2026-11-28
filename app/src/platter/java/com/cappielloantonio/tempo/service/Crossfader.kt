@@ -51,8 +51,8 @@ import kotlin.math.roundToLong
  *    than a few milliseconds play a bit of the track twice, which is heard as
  *    a stutter.
  *  - The main player then moves on to the next track, silent, and fades it in
- *    while the helper fades out what is left of the old one. From here the
- *    main player is already on the new track, so the app shows it at once.
+ *    while the helper fades out what is left of the old one. During AutoMix
+ *    the session keeps showing the old track until the overlap starts.
  *
  * Whatever goes wrong - the helper not ready in time, a skip, a seek, the
  * queue changing under it - ends the fade where it is, with the main player
@@ -63,10 +63,11 @@ import kotlin.math.roundToLong
  * album) are left to the player's own gapless playback.
  */
 @UnstableApi
-class Crossfader(
+internal class Crossfader(
         private val player: ExoPlayer,
         private val playerEqualizer: EqualizerProcessor,
         private val newHelper: (SampleShifter, EqualizerProcessor) -> ExoPlayer,
+        private val sessionPlayer: AutoMixSessionPlayer,
         private val canFade: () -> Boolean
 ) : Player.Listener, SharedPreferences.OnSharedPreferenceChangeListener {
     private enum class Phase { IDLE, ALIGNING, HANDOFF, WAITING_FOR_FADE, FADING, RECOVERING }
@@ -136,7 +137,6 @@ class Crossfader(
     private var lastFadeTickNanos = 0L
     private var coverToken: Long? = null
     private var incomingMixSegment: AutoMixTimeline.Segment? = null
-    private var incomingPreview: AutoMixTimeline.Segment? = null
     private var heardThroughMs: Long? = null
     private var prerollCueMs = 0L
     private var incomingCueMs = 0L
@@ -725,7 +725,6 @@ class Crossfader(
     /** A rejected early beat cue can leave a while before the replacement fade. */
     private fun parkOnOutgoing(armed: Plan, position: Long) {
         phase = Phase.WAITING_FOR_FADE
-        incomingPreview = null
         publishTimeline()
         if (!stillOn(armed)) seekTrack(armed.fromIndex, position)
     }
@@ -754,9 +753,10 @@ class Crossfader(
         incomingCueMs = cueMs
         cueTimeMs = SystemClock.elapsedRealtime()
         incomingChecked = false
-        val outgoingMs = helper?.let(::outgoingPosition) ?: armed.startMs
+        val h = helper ?: return
+        val outgoingMs = outgoingPosition(h)
         if (armed.mix?.beats != null) cueSync.onSeek(outgoingMs, cueMs)
-        publishIncomingPreview(armed, outgoingMs)
+        if (autoMixOn) sessionPlayer.holdOutgoing(armed.fromIndex, h) { shifter?.shiftedMs ?: 0L }
         seekTrack(armed.toIndex, cueMs)
     }
 
@@ -825,6 +825,7 @@ class Crossfader(
             lastFadeTickNanos = now
             toStarted = true
             startIncomingMixSegment(armed)
+            sessionPlayer.releaseOutgoing(overlapStarted = true)
             if (!autoMixOn) coverToken?.let { CoverTransition.advance(it, CoverTransition.Mode.FAST_SLIDE, 0f) }
         }
 
@@ -870,7 +871,7 @@ class Crossfader(
                 return false
             }
             Log.d(TAG, "AutoMix cue moved to the next beat at ${cueSync.startMs}ms")
-            publishIncomingPreview(armed, position)
+            publishTimeline()
         }
         if (!player.isPlaying) {
             cueSync.resetClockSample()
@@ -1003,20 +1004,7 @@ class Crossfader(
         if (!autoMixOn) return
         val start = player.currentPosition
         incomingMixSegment = incomingSegment(armed, start, tailAtStartMs, player.duration.takeIf { it > 0 })
-        incomingPreview = null
         heardThroughMs = incomingMixSegment?.startMs
-        publishTimeline()
-    }
-
-    private fun publishIncomingPreview(armed: Plan, outgoingMs: Long) {
-        if (!autoMixOn) return
-        val beats = armed.mix?.beats
-        val start = beats?.cueAt(cueSync.startMs) ?: incomingCueMs
-        val overlapStart = if (beats != null) cueSync.startMs else maxOf(armed.startMs, outgoingMs)
-        val overlapMs = AutoMixPlanner.remainingFadeMs(armed.window, overlapStart)
-        // Moving the main player can update the controller before the overlap is audible.
-        // Publish both tracks' ranges before the seek, then replace this estimate at audio start.
-        incomingPreview = incomingSegment(armed, start, overlapMs, armed.toDurationMs)
         publishTimeline()
     }
 
@@ -1033,10 +1021,11 @@ class Crossfader(
 
     private fun publishTimeline() {
         val outgoing = plan?.takeIf { autoMixOn && phase != Phase.RECOVERING && !helperFailed }?.let { armed ->
-            AutoMixTimeline.Segment(armed.fromIndex, armed.fromId, armed.startMs, armed.startMs + armed.window.fadeMs,
+            val start = if (phase == Phase.FADING && armed.mix?.beats != null) cueSync.startMs else armed.startMs
+            AutoMixTimeline.Segment(armed.fromIndex, armed.fromId, start, armed.startMs + armed.window.fadeMs,
                 armed.timelineMode, AutoMixTimeline.Direction.OUTGOING)
         }
-        AutoMixTimeline.set(AutoMixTimeline.State(outgoing, incomingMixSegment, incomingPreview))
+        AutoMixTimeline.set(AutoMixTimeline.State(outgoing, incomingMixSegment))
     }
 
     /* Leaves the fade, finished or not, with everything back to how a plain track plays. */
@@ -1045,12 +1034,12 @@ class Crossfader(
         val wasFading = phase != Phase.IDLE
         if (wasFading) Log.d(TAG, "end: was $phase")
         phase = Phase.IDLE
-        incomingPreview = null
         finishIncomingMixSegment()
         finishCoverTransition()
         clearTransitionEq()
         ReplayGainUtil.setFade(player, 1f)
         restoreTempo()
+        sessionPlayer.releaseOutgoing()
         disarm()
         if (wasFading && refreshAfter) refresh()
     }

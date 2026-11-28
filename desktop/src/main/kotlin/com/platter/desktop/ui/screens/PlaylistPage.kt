@@ -38,6 +38,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,6 +118,7 @@ internal fun titleStyle(name: String): TextStyle {
 private fun PlaylistHeader(app: AppController, id: String, playlist: Playlist, songs: List<Song>) {
     val tint = rememberCoverTint(app, playlist.coverArtId) ?: PlatterColors.Steel
     val pinned = id in app.pinned
+    val ownsPlaylist = app.ownsPlaylist(playlist)
     TracksHeader(
         app, tint, t("Playlist"), playlist.name.orEmpty(), playlist.comment, songs,
         cover = { Cover(app, playlist.coverArtId, 232.dp) },
@@ -127,6 +132,19 @@ private fun PlaylistHeader(app: AppController, id: String, playlist: Playlist, s
                 style = MaterialTheme.typography.bodyMedium,
                 color = PlatterColors.Bone,
             )
+            if (ownsPlaylist) {
+                playlist.isPublic?.let { isPublic ->
+                    val visibility = if (isPublic) t("Public playlist") else t("Private playlist")
+                    Text(
+                        if (isPublic) "🔓" else "🔒",
+                        modifier = Modifier.padding(start = 8.dp).clearAndSetSemantics {
+                            contentDescription = visibility
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
         },
     ) { dismiss ->
         MenuEntry(t("Play next"), dismiss) { app.playNext(songs) }
@@ -135,6 +153,10 @@ private fun PlaylistHeader(app: AppController, id: String, playlist: Playlist, s
         if (songs.any { app.isDownloaded(it.id) }) MenuEntry(t("Remove downloads"), dismiss) { app.removeDownloads(songs) }
         MenuEntry(if (pinned) t("Unpin from home") else t("Pin to home"), dismiss) { app.togglePin(id) }
         MenuEntry(t("Rename…"), dismiss) { app.dialog = AppDialog.RenamePlaylist(playlist) }
+        if (ownsPlaylist && !playlist.readOnly && !app.isChangingPlaylistVisibility(id)) {
+            if (playlist.isPublic != true) MenuEntry(t("Make public"), dismiss) { app.changePlaylistVisibility(playlist, true) }
+            if (playlist.isPublic != false) MenuEntry(t("Make private"), dismiss) { app.changePlaylistVisibility(playlist, false) }
+        }
         MenuEntry(t("Share"), dismiss) { app.share(id) }
         MenuEntry(t("Delete playlist…"), dismiss) { app.dialog = AppDialog.DeletePlaylist(playlist) }
     }

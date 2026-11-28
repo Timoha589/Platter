@@ -222,6 +222,28 @@ class AppControllerTest {
     }
 
     @Test
+    fun `the owner can publish and close a playlist without replacing its tracks`() = FakeSubsonic().use { fake ->
+        fake.addPublicPlaylist("p9", "Sunday jazz", owner = "anna")
+        val app = app(fake)
+        runBlocking { app.refreshPlaylists() }
+        val playlist = app.ownPlaylists.first { it.id == "p1" }
+        val tracks = fake.playlistSongs("p1")
+        assertEquals(false, playlist.isPublic)
+
+        app.changePlaylistVisibility(app.publicPlaylists.single(), false)
+        app.changePlaylistVisibility(playlist, true)
+        waitUntil("the published playlist to refresh") { app.ownPlaylists.first { it.id == "p1" }.isPublic == true }
+        assertEquals(true, runBlocking { app.client!!.playlist("p1") }.isPublic)
+
+        app.changePlaylistVisibility(app.ownPlaylists.first { it.id == "p1" }, false)
+        waitUntil("the private playlist to refresh") { app.ownPlaylists.first { it.id == "p1" }.isPublic == false }
+        assertEquals(false, runBlocking { app.client!!.playlist("p1") }.isPublic)
+        assertEquals(listOf("true", "false"), fake.requestsTo("updatePlaylist").map { it.queryParameter("public") })
+        assertTrue(fake.requestsTo("updatePlaylist").all { it.queryParameter("playlistId") == "p1" })
+        assertEquals(tracks, fake.playlistSongs("p1"))
+    }
+
+    @Test
     fun `a blank name makes nothing`() = FakeSubsonic().use { fake ->
         val app = app(fake)
         app.createPlaylist("   ")
@@ -340,6 +362,20 @@ class AppControllerTest {
         val reopened = app(fake, store)
         assertFalse(reopened.scrobbling)
         assertEquals("album", reopened.replayGain)
+    }
+
+    @Test
+    fun `Discord presence is opt-in and remembers the switch`() = FakeSubsonic().use { fake ->
+        val store = store()
+        val app = app(fake, store)
+        assertFalse(app.discordPresenceEnabled)
+        app.changeDiscordPresence(true)
+        assertTrue(app.discordPresenceEnabled)
+        assertTrue(store.load().discordPresenceEnabled)
+
+        app.changeDiscordPresence(false)
+        assertFalse(app.discordPresenceEnabled)
+        assertFalse(store.load().discordPresenceEnabled)
     }
 
     @Test

@@ -422,4 +422,9 @@
     <string name="eq_save">Salva</string>
     <string name="eq_delete_preset">Elimina il preset %1$s</string>
     <string name="instant_mix_loading">Ricerca di brani simili…</string>
+    <string name="playlist_visibility_public">Playlist pubblica</string>
+    <string name="playlist_visibility_private">Playlist privata</string>
+    <string name="playlist_make_public">Rendi pubblica</string>
+    <string name="playlist_make_private">Rendi privata</string>
+    <string name="playlist_visibility_update_failed">Impossibile modificare la visibilità della playlist</string>
 </resources>
