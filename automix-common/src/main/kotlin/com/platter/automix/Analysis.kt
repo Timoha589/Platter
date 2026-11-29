@@ -16,7 +16,21 @@ internal data class TrackStructure(
     @SerializedName("audioLevels") val audioLevels: TrackAudioLevels? = null,
     @SerializedName("beatOffsetsMs") val beatOffsetsMs: List<Long?>? = null,
     @SerializedName("bassEntries") val bassEntries: TrackBassEntries? = null,
+    @SerializedName("barLevels") val barLevels: TrackBarLevels? = null,
 )
+
+/** Band power relative to the track, indexed by the first downbeat of each complete bar. */
+internal data class TrackBarLevels(
+    @SerializedName("version") val version: Int = 0,
+    @SerializedName("lowDb") val lowDb: List<Int?>? = null,
+    @SerializedName("midDb") val midDb: List<Int?>? = null,
+) {
+    fun covers(bars: List<Long>): Boolean {
+        fun valid(band: List<Int?>?) = band != null && band.size == bars.size - 1 &&
+            band.all { it != null && it in -60..0 }
+        return version == 1 && bars.size >= 2 && valid(lowDb) && valid(midDb)
+    }
+}
 
 internal data class TrackBassEntries(
     @SerializedName("version") val version: Int = 0,

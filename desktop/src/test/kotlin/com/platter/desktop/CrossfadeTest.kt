@@ -3,6 +3,7 @@ package com.platter.desktop
 import com.platter.automix.AutoMixPlanner
 import com.platter.automix.FadeEnvelope
 import com.platter.automix.TrackBassEntries
+import com.platter.automix.TrackBarLevels
 import com.platter.automix.bassGains
 import com.platter.desktop.api.Auth
 import com.platter.desktop.api.AudioMuseFeatures
@@ -287,13 +288,65 @@ class CrossfadePlanTest {
         assertTrue("no sustained entries detected" in choose(from, to.copy(bassEntries = TrackBassEntries(2, emptyList()))).detail)
         assertTrue("bass entries missing" in choose(from, to).detail)
 
-        fun gain(at: Float) = com.platter.automix.mixGains(at, 16_000, 500.0)
-        assertEquals(Crossfade.mixGains(0.5f), gain(0.5f))
+        val envelope = FadeEnvelope(16_000, true, plan, 184_000, false)
+        fun gain(at: Float) = envelope.levels(at, at * 16_000.0).let { it.incoming to it.outgoing }
+        assertTrue(gain(0.5f).first > 0.60f && gain(0.5f).second > 0.75f)
         assertTrue(gain(0.97f).second > 0.45f)
         assertEquals(1f to 0f, gain(1f))
         assertTrue((0..1000).map { gain(it / 1000f) }.all { (a, b) -> a * a + b * b in 0.999f..1.251f })
         assertEquals(0f to 1f, bassGains(15_499.0, 16_000, 500.0, terminal = true))
         assertEquals(1f to 1f, bassGains(16_000.0, 16_000, 500.0, terminal = true))
+    }
+
+    @Test
+    fun `a marked downbeat stages both decks and an unmarked beat mix trades bass gradually`() {
+        val plan = com.platter.automix.BeatMixPlan(116_000, 16_000, 0, 200_000, 1.0,
+            overlapMs = 16_000, outgoingBeatPeriodMs = 500.0, bassHandoffMs = 112_000)
+        val marked = FadeEnvelope(16_000, true, plan, 100_000, false)
+        val unmarked = FadeEnvelope(16_000, true, plan.copy(bassHandoffMs = null), 100_000, false)
+        fun FadeEnvelope.at(ms: Long) = levels(progressAt(ms), ms.toDouble())
+        assertTrue(marked.at(2_000).incoming > 0.60f)
+        assertTrue(marked.at(11_000).outgoing > 0.75f)
+        assertTrue(marked.at(2_000).highCut > 0f)
+        assertEquals(0f to 1f, marked.at(11_000).bass)
+        assertEquals(1f, marked.at(12_000).bass!!.first)
+        assertEquals(1f to 0f, marked.at(12_500).bass)
+        assertEquals(2_000.0, unmarked.bassWidthMs)
+        assertTrue(unmarked.at(7_500).bass!!.first in 0.2f..0.5f)
+        assertTrue(unmarked.at(8_500).bass!!.second in 0.2f..0.5f)
+        assertEquals(0f, marked.at(0).incoming)
+        assertEquals(0f, marked.at(16_000).outgoing)
+    }
+
+    @Test
+    fun `equally aligned phrases prefer audible incoming parts over an empty intro`() {
+        val grid = TrackStructure(200_000, (0L..200_000 step 500).toList(), (0L..200_000 step 2_000).toList())
+        val active = List(100) { 0 }
+        val profile = TrackBarLevels(1, active, active)
+        val from = grid.copy(sections = listOf(TrackSection(184_000, 200_000, "outro")), barLevels = profile)
+        val incoming = grid.copy(sections = listOf(TrackSection(0, 32_000, "intro")),
+            barLevels = profile.copy(midDb = List(100) { if (it < 4) -55 else 0 }),
+            bassEntries = TrackBassEntries(2, listOf(18_000)))
+        fun choose(to: TrackStructure) = assertNotNull(com.platter.automix.StructureMix.plan(from, to, 200_000, 200_000, 0).mix)
+        val layered = choose(incoming)
+        assertTrue(layered.incomingStartMs >= 8_000)
+        assertNotNull(layered.bassHandoffMs)
+        val legacy = choose(incoming.copy(barLevels = null))
+        assertEquals(legacy, choose(incoming.copy(barLevels = profile.copy(midDb = emptyList()))))
+        assertTrue(legacy.incomingStartMs < layered.incomingStartMs)
+    }
+
+    @Test
+    fun `two marked entries favor the one before the outgoing bass disappears`() {
+        val grid = TrackStructure(200_000, (0L..200_000 step 500).toList(), (0L..200_000 step 2_000).toList())
+        val active = List(100) { 0 }
+        val from = grid.copy(sections = listOf(TrackSection(184_000, 200_000, "outro")),
+            barLevels = TrackBarLevels(1, List(100) { if (it >= 94) -40 else 0 }, active))
+        val to = grid.copy(sections = listOf(TrackSection(0, 16_000, "intro"), TrackSection(16_000, 60_000, "verse")),
+            barLevels = TrackBarLevels(1, active, active), bassEntries = TrackBassEntries(2, listOf(4_000, 10_000)))
+        fun choose(track: TrackStructure) = assertNotNull(com.platter.automix.StructureMix.plan(track, to, 200_000, 200_000, 0).mix)
+        assertEquals(194_000L, choose(from.copy(barLevels = null)).bassHandoffMs)
+        assertEquals(188_000L, choose(from).bassHandoffMs)
     }
 
     @Test

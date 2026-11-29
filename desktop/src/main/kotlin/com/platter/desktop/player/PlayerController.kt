@@ -616,7 +616,8 @@ class PlayerController(
                     else -> 1f
                 }
                 if (eq.preamp() != preamp) eq.setPreamp(preamp)
-                eq.setAmps(wantedEq.transitionGains(bassGain, if (deck === outgoing) outgoingHighCut else 0f))
+                eq.setAmps(wantedEq.transitionGains(bassGain, if (deck === outgoing) outgoingHighCut else 0f,
+                    clearMids = deck === outgoing && bass != null))
                 if (attached == null) audio.setEqualizer(eq)
             }
             eqAttached = wantedEq.enabled
@@ -1113,7 +1114,7 @@ class PlayerController(
         val envelope = FadeEnvelope(fadeMs, autoMixOn, mix, positionMs, forceBassMidpoint)
         if (mix != null) {
             val bars = mix.bars?.let { ", $it bars" }.orEmpty()
-            val bass = mix.outgoingBeatPeriodMs?.let {
+            val bass = envelope.bassWidthMs?.let {
                 val center = if (envelope.terminalBass) "final downbeat"
                     else envelope.bassCenterMs?.let { "downbeat +${it.roundToLong()}ms" } ?: "midpoint"
                 ", bass handoff at $center over ${it.roundToLong()}ms"

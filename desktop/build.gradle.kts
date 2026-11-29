@@ -7,7 +7,7 @@ plugins {
 }
 
 /** The one place the version is written: the installer, the running app (`-Dplatter.version`) and the updater all read it. */
-val platterVersion = "1.1.4"
+val platterVersion = "1.1.5"
 
 group = "com.platter"
 version = platterVersion

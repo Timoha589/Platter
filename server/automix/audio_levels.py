@@ -6,6 +6,7 @@ import subprocess
 
 STEP_MS = 500
 BASS_ENTRY_VERSION = 2
+BAR_LEVEL_VERSION = 1
 FIRST_SAMPLE_MS = 300  # Centre of the first complete 400 ms momentary window.
 FILTER = (
     "asetpts=PTS-STARTPTS,silencedetect=n=-55dB:d=0.25,ebur128=metadata=1,"
@@ -38,16 +39,37 @@ def measure(path, duration_ms):
             "firstSoundMs": first_sound, "lastSoundMs": last_sound}
 
 
-def low_band_power(path):
+def rhythm_bands(path):
     import numpy as np
 
+    # Decode once. The two output channels carry the low and presence bands of the same mono mix.
+    filters = ("[0:a:0]aformat=channel_layouts=mono,asplit=2[l][m];"
+               "[l]highpass=f=45,lowpass=f=150[low];[m]highpass=f=300,lowpass=f=1800[mid];"
+               "[low][mid]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR")
     decoded = subprocess.run(
-        ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a:0", "-ac", "1",
-         "-af", "highpass=f=45,lowpass=f=150", "-ar", "4000", "-f", "f32le", "-"],
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-filter_complex", filters,
+         "-ar", "4000", "-f", "f32le", "-"],
         capture_output=True, check=True, timeout=30,
     ).stdout
-    samples = np.frombuffer(decoded, dtype="<f4")
-    return np.concatenate(([0.0], np.cumsum(samples * samples, dtype=np.float64)))
+    return np.frombuffer(decoded, dtype="<f4").reshape(-1, 2)
+
+
+def bar_levels(samples, downbeats):
+    """One relative dB value per complete downbeat interval, independently for each band."""
+    import numpy as np
+
+    readings = []
+    for start, end in zip(downbeats, downbeats[1:]):
+        bar = samples[max(0, start * 4):end * 4]
+        power = np.mean(bar * bar, axis=0, dtype=np.float64) if len(bar) else np.zeros(2)
+        readings.append(10 * np.log10(np.maximum(power, 1e-9)))
+    levels = np.asarray(readings).reshape(-1, 2)
+    if len(levels):
+        # A nearly silent recording should not register as a strong rhythmic bed.
+        reference = np.maximum(np.percentile(levels, 75, axis=0), -38)
+        levels = np.rint(np.clip(levels - reference, -60, 0))
+    low, mid = levels.astype(int).T.tolist()
+    return {"version": BAR_LEVEL_VERSION, "lowDb": low, "midDb": mid}
 
 
 def attack_offsets(power, beats):
@@ -114,7 +136,11 @@ def sustained_bass_entries(power, beats, downbeats, offsets):
 
 
 def beat_features(path, beats, downbeats):
-    power = low_band_power(path)
+    import numpy as np
+
+    bands = rhythm_bands(path)
+    low = bands[:, 0]
+    power = np.concatenate(([0.0], np.cumsum(low * low, dtype=np.float64)))
     offsets = attack_offsets(power, beats)
     return offsets, {"version": BASS_ENTRY_VERSION,
-                     "downbeatsMs": sustained_bass_entries(power, beats, downbeats, offsets)}
+                     "downbeatsMs": sustained_bass_entries(power, beats, downbeats, offsets)}, bar_levels(bands, downbeats)

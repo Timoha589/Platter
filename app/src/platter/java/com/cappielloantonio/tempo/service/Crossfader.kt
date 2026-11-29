@@ -818,7 +818,7 @@ internal class Crossfader(
             if (beats?.outgoingBeatPeriodMs != null) {
                 val center = if (fadeEnvelope.terminalBass) "final downbeat"
                     else fadeEnvelope.bassCenterMs?.let { "downbeat +${it.roundToLong()}ms" } ?: "midpoint"
-                Log.d(TAG, "AutoMix bass handoff: $center")
+                Log.d(TAG, "AutoMix bass handoff: $center over ${fadeEnvelope.bassWidthMs?.roundToLong()}ms")
             }
             Log.d(TAG, "fade: new track audible at ${position}ms, entry ${player.currentPosition}ms, overlap ${tailAtStartMs}ms")
             fadeElapsedNanos = 0L

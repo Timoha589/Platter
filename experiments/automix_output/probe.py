@@ -97,7 +97,9 @@ def capture(directory, variant, baseline=False):
             if child.wait(timeout=20) != 0:
                 raise RuntimeError(f"Playback failed. See {run / 'gradle.log'}")
             actual = (run / "planned-overlap").read_text(encoding="utf-8").strip()
-            if actual != "36000 52000":
+            fixture = json.loads((directory / "fixture.json").read_text(encoding="utf-8"))
+            expected = fixture.get("expectedOverlapMs", [36_000, 52_000])
+            if list(map(int, actual.split())) != expected:
                 raise RuntimeError(f"Unexpected planned overlap: {actual}. See {run / 'platter.log'}")
         finally:
             if child.poll() is None:

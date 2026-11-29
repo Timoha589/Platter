@@ -19,3 +19,24 @@ allprojects {
 tasks.register('clean', Delete) {
     delete rootProject.buildDir
 }
+
+// The Docker build context needs the journal adapter beside the analysis worker.
+def autoMixServerFiles = copySpec {
+    from('server')
+    include 'automix/*.py', 'automix/Dockerfile', 'automix/compose.yaml', 'automix/.env.example',
+            'automix/README.md', 'navidrome-journal/journal.py'
+}
+def autoMixZip = tasks.register('autoMixServerZip', Zip) {
+    archiveFileName = 'platter-automix-server.zip'
+    destinationDirectory = layout.buildDirectory
+    into('server') { with autoMixServerFiles }
+}
+def autoMixTar = tasks.register('autoMixServerTar', Tar) {
+    archiveFileName = 'platter-automix-server.tar.gz'
+    destinationDirectory = layout.buildDirectory
+    compression = Compression.GZIP
+    with autoMixServerFiles
+}
+tasks.register('packageAutoMixServer') {
+    dependsOn autoMixZip, autoMixTar
+}

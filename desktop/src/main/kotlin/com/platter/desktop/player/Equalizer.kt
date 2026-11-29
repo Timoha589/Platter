@@ -14,9 +14,9 @@ data class EqSettings(
     /** Always ten values, whatever was saved. */
     fun gains(): List<Float> = List(BANDS) { bands.getOrNull(it) ?: 0f }
 
-    internal fun transitionGains(bassGain: Float, damping: Float = 0f): FloatArray = FloatArray(BANDS) { band ->
+    internal fun transitionGains(bassGain: Float, damping: Float = 0f, clearMids: Boolean = false): FloatArray = FloatArray(BANDS) { band ->
         val base = if (enabled) bands.getOrNull(band) ?: 0f else 0f
-        transitionBandGain(base, band, bassGain, damping)
+        transitionBandGain(base, band, bassGain, damping, clearMids)
     }
 
     companion object {

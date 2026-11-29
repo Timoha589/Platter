@@ -97,15 +97,17 @@ class WorkerTest(unittest.TestCase):
         track = self.catalog.tracks(["song"])["song"]
         timing = {"durationMs": 60200, "beatsMs": [400, 900], "beatOffsetsMs": [18, None]}
         bass_entries = {"version": 2, "downbeatsMs": []}
-        timing["bassEntries"] = {"version": 1, "downbeatsMs": []}
-        self.cache.save("song", track, timing)
-        with patch("worker.beat_features", return_value=([18, None], bass_entries)) as detector:
-            work = Work(self.catalog, self.cache, measure_beats=detector)
-            self.assertEqual(work.request(["song"], {1}), {"tracks": {"song": timing}, "pending": ["song"]})
-            work.process("song", lambda _: self.fail("an existing beat grid must not be reanalyzed"))
-            detector.assert_called_once_with(self.audio, [400, 900], [])
-            self.assertEqual(work.request(["song"], {1}),
-                             {"tracks": {"song": {**timing, "bassEntries": bass_entries}}, "pending": []})
+        bars = {"version": 1, "lowDb": [], "midDb": []}
+        for version in (1, 2):
+            with self.subTest(version=version), patch("worker.beat_features", return_value=([18, None], bass_entries, bars)) as detector:
+                timing["bassEntries"] = {"version": version, "downbeatsMs": []}
+                self.cache.save("song", track, timing)
+                work = Work(self.catalog, self.cache, measure_beats=detector)
+                self.assertEqual(work.request(["song"], {1}), {"tracks": {"song": timing}, "pending": ["song"]})
+                work.process("song", lambda _: self.fail("an existing beat grid must not be reanalyzed"))
+                detector.assert_called_once_with(self.audio, [400, 900], [])
+                self.assertEqual(work.request(["song"], {1}),
+                                 {"tracks": {"song": {**timing, "bassEntries": bass_entries, "barLevels": bars}}, "pending": []})
 
     def test_failed_audio_levels_are_retried_without_hiding_the_grid(self):
         track = self.catalog.tracks(["song"])["song"]
@@ -146,9 +148,24 @@ class WorkerTest(unittest.TestCase):
         with wave.open(str(path), "wb") as wav:
             wav.setparams((1, 2, sample_rate, 0, "NONE", "not compressed"))
             wav.writeframes(signal.tobytes())
-        offsets, entries = beat_features(path, list(range(0, 10_000, 500)), [0, 2000, 4000, 6020, 8000])
+        offsets, entries, bars = beat_features(path, list(range(0, 10_000, 500)), [0, 2000, 4000, 6020, 8000])
         self.assertEqual(entries, {"version": 2, "downbeatsMs": [6020]})
         self.assertIsNotNone(offsets[4])
+        self.assertEqual(len(bars["lowDb"]), 4)
+        self.assertGreater(bars["lowDb"][-1] - bars["lowDb"][0], 15)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required to test the bar profile")
+    def test_measures_audible_midrange_separately_from_the_bass(self):
+        rate = 8_000
+        path = self.audio.with_suffix(".wav")
+        signal = array("h", (int(12_000 * math.sin(2 * math.pi * hz * i / rate))
+                             for hz in (70, 70, 1200, 1200) for i in range(rate)))
+        with wave.open(str(path), "wb") as wav:
+            wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+            wav.writeframes(signal.tobytes())
+        _, _, bars = beat_features(path, [], [0, 1000, 2000, 3000, 4000])
+        self.assertGreater(bars["lowDb"][1] - bars["lowDb"][3], 20)
+        self.assertGreater(bars["midDb"][3] - bars["midDb"][1], 20)
 
     def test_http_only_queues_tracks_visible_to_the_authenticated_user(self):
         calls = []

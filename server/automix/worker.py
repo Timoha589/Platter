@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from audio_levels import BASS_ENTRY_VERSION, beat_features, measure
+from audio_levels import BAR_LEVEL_VERSION, BASS_ENTRY_VERSION, beat_features, measure
 from audio_muse import AudioMuse
 from journal import AUTH_KEYS, Navidrome
 
@@ -111,7 +111,8 @@ class Work:
 
     def needs_beat_features(self, result):
         return (self.measure_beats is not None and result.get("beatsMs")
-                and ("beatOffsetsMs" not in result or (result.get("bassEntries") or {}).get("version") != BASS_ENTRY_VERSION)
+                and ("beatOffsetsMs" not in result or (result.get("bassEntries") or {}).get("version") != BASS_ENTRY_VERSION
+                     or (result.get("barLevels") or {}).get("version") != BAR_LEVEL_VERSION)
                 and result.get("beatOffsetsRetryAt", 0) <= time.time())
 
     def request(self, ids, libraries):
@@ -185,10 +186,11 @@ class Work:
             self.cache.save(track_id, track, result)
         if self.needs_beat_features(result):
             try:
-                offsets, bass_entries = self.measure_beats(
+                offsets, bass_entries, bar_levels = self.measure_beats(
                     self.catalog.audio(track), result["beatsMs"], result.get("downbeatsMs", []))
                 result["beatOffsetsMs"] = offsets
                 result["bassEntries"] = bass_entries
+                result["barLevels"] = bar_levels
                 result.pop("beatOffsetsRetryAt", None)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 logging.warning("Beat features unavailable for %s (%s)", track_id, type(error).__name__)

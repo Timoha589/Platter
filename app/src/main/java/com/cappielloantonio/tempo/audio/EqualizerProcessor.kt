@@ -120,12 +120,12 @@ class EqualizerProcessor : BaseAudioProcessor() {
         val channels = inputAudioFormat.channelCount
         val gains = settings.gains().mapIndexed { band, gain ->
             val base = if (settings.enabled) gain else 0f
-            transitionBandGain(base, band, bass ?: 1f, damping ?: 0f)
+            transitionBandGain(base, band, bass ?: 1f, damping ?: 0f, clearMids = bass != null && damping != null)
         }
 
         // Keep the transition bands in place so their filter memory survives gain changes.
         val bands = gains.indices.filter {
-            (abs(gains[it]) >= 0.05f || bass != null && it < 2 || damping != null && it >= 5) &&
+            (abs(gains[it]) >= 0.05f || bass != null && it < 2 || damping != null && (it >= 5 || bass != null && it in 3..4)) &&
                 EqSettings.FREQUENCIES[it] < rate * 0.45f
         }
         val preampDb = if (settings.enabled) settings.preamp else 0f
