@@ -110,7 +110,7 @@ public class PlaylistCatalogueFragment extends Fragment implements ClickCallback
         bind.playlistCatalogueRecyclerView.setAdapter(new ConcatAdapter(skeleton, playlistHorizontalAdapter));
 
         if (getActivity() != null) {
-            playlistCatalogueViewModel.getPlaylistList(getViewLifecycleOwner()).observe(getViewLifecycleOwner(), playlists -> {
+            playlistCatalogueViewModel.getPlaylistList().observe(getViewLifecycleOwner(), playlists -> {
                 // Any answer ends the loading; null is a failed request, which leaves the list empty.
                 skeleton.hide();
                 if (playlists != null) playlistHorizontalAdapter.setItems(playlists);

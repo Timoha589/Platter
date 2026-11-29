@@ -39,9 +39,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +50,9 @@ import com.platter.desktop.AppController
 import com.platter.desktop.AppDialog
 import com.platter.desktop.api.Playlist
 import com.platter.desktop.api.Song
+import com.platter.desktop.resources.Res
+import com.platter.desktop.resources.ic_playlist_private
+import com.platter.desktop.resources.ic_playlist_public
 import com.platter.desktop.ui.Cover
 import com.platter.desktop.ui.Inter
 import com.platter.desktop.ui.LoadView
@@ -65,6 +67,7 @@ import com.platter.desktop.ui.formatTotal
 import com.platter.desktop.ui.rememberCoverTint
 import com.platter.desktop.ui.rememberLoader
 import com.platter.desktop.ui.trackTable
+import org.jetbrains.compose.resources.painterResource
 
 /**
  * A playlist as Spotify draws it: a header in the colour of its cover with the name large, the play and shuffle
@@ -133,17 +136,13 @@ private fun PlaylistHeader(app: AppController, id: String, playlist: Playlist, s
                 color = PlatterColors.Bone,
             )
             if (ownsPlaylist) {
-                playlist.isPublic?.let { isPublic ->
-                    val visibility = if (isPublic) t("Public playlist") else t("Private playlist")
-                    Text(
-                        if (isPublic) "🔓" else "🔒",
-                        modifier = Modifier.padding(start = 8.dp).clearAndSetSemantics {
-                            contentDescription = visibility
-                            liveRegion = LiveRegionMode.Polite
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                val icon = if (playlist.isPublic) Res.drawable.ic_playlist_public else Res.drawable.ic_playlist_private
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = if (playlist.isPublic) t("Public playlist") else t("Private playlist"),
+                    modifier = Modifier.padding(start = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    tint = PlatterColors.Mist,
+                )
             }
         },
     ) { dismiss ->
@@ -154,8 +153,10 @@ private fun PlaylistHeader(app: AppController, id: String, playlist: Playlist, s
         MenuEntry(if (pinned) t("Unpin from home") else t("Pin to home"), dismiss) { app.togglePin(id) }
         MenuEntry(t("Rename…"), dismiss) { app.dialog = AppDialog.RenamePlaylist(playlist) }
         if (ownsPlaylist && !playlist.readOnly && !app.isChangingPlaylistVisibility(id)) {
-            if (playlist.isPublic != true) MenuEntry(t("Make public"), dismiss) { app.changePlaylistVisibility(playlist, true) }
-            if (playlist.isPublic != false) MenuEntry(t("Make private"), dismiss) { app.changePlaylistVisibility(playlist, false) }
+            val makePublic = !playlist.isPublic
+            MenuEntry(if (makePublic) t("Make public") else t("Make private"), dismiss) {
+                app.changePlaylistVisibility(playlist, makePublic)
+            }
         }
         MenuEntry(t("Share"), dismiss) { app.share(id) }
         MenuEntry(t("Delete playlist…"), dismiss) { app.dialog = AppDialog.DeletePlaylist(playlist) }

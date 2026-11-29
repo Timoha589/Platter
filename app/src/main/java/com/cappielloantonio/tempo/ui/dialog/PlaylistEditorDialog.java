@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.cappielloantonio.tempo.R;
 import com.cappielloantonio.tempo.databinding.DialogPlaylistEditorBinding;
 import com.cappielloantonio.tempo.interfaces.PlaylistCallback;
+import com.cappielloantonio.tempo.ui.activity.MainActivity;
 import com.cappielloantonio.tempo.ui.adapter.PlaylistDialogSongHorizontalAdapter;
 import com.cappielloantonio.tempo.util.Constants;
 import com.cappielloantonio.tempo.util.MusicUtil;
@@ -106,7 +107,8 @@ public class PlaylistEditorDialog extends DialogFragment {
         alertDialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (validateInput()) {
                 if (playlistEditorViewModel.getSongToAdd() != null) {
-                    playlistEditorViewModel.createPlaylist(playlistName);
+                    MainActivity activity = (MainActivity) requireActivity();
+                    activity.showPlaylistTrackAddition(playlistEditorViewModel.createPlaylist(playlistName), playlistName, null);
                 } else if (playlistEditorViewModel.getPlaylistToEdit() != null) {
                     playlistEditorViewModel.updatePlaylist(playlistName);
                 }

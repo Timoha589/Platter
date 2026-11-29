@@ -245,6 +245,9 @@
     <string name="playlist_make_public">Make public</string>
     <string name="playlist_make_private">Make private</string>
     <string name="playlist_visibility_update_failed">Could not change playlist visibility</string>
+    <string name="playlist_track_added">Added to “%1$s”</string>
+    <string name="playlist_add_track_failed">Could not add the track to the playlist</string>
+    <string name="playlist_create_failed">Could not create the playlist</string>
     <string name="menu_unpin_button">Remove from home screen</string>
     <string name="menu_sort_year">Year</string>
     <!-- Notification action, spoken by TalkBack and shown in Android Auto -->

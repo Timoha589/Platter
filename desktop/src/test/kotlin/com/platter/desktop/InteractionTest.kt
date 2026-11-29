@@ -21,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onLast
@@ -37,6 +38,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.graphics.toPixelMap
 import com.platter.desktop.api.Auth
 import com.platter.desktop.api.Credentials
 import com.platter.desktop.api.Song
@@ -306,6 +308,62 @@ class InteractionTest {
     }
 
     @Test
+    fun `the playlist header switches between the privacy icons`() = FakeSubsonic().use { fake ->
+        runDesktopComposeUiTest(1280, 800) {
+            val app = app(fake)
+            open(app)
+            app.navigate(Screen.Playlist("p1"))
+            step()
+
+            val privateIcon = onNodeWithContentDescription("Private playlist").assertIsDisplayed()
+                .captureToImage().toPixelMap()
+            onAllNodesWithContentDescription("More").onFirst().performClick()
+            step()
+            onNodeWithText("Make public").performClick()
+            step()
+
+            val publicIcon = onNodeWithContentDescription("Public playlist").assertIsDisplayed()
+                .captureToImage().toPixelMap()
+            assertEquals(privateIcon.width, publicIcon.width)
+            assertEquals(privateIcon.height, publicIcon.height)
+            assertTrue((0 until privateIcon.height).any { y ->
+                (0 until privateIcon.width).any { x -> privateIcon[x, y] != publicIcon[x, y] }
+            })
+            onAllNodesWithContentDescription("More").onFirst().performClick()
+            step()
+            onNodeWithText("Make private").performClick()
+            step()
+
+            onNodeWithContentDescription("Private playlist").assertIsDisplayed()
+            app.shutdown()
+        }
+    }
+
+    @Test
+    fun `removing a track from its playlist shows a dark confirmation`() = FakeSubsonic().use { fake ->
+        runDesktopComposeUiTest(1280, 800) {
+            val app = app(fake)
+            open(app)
+            app.navigate(Screen.Playlist("p1"))
+            step()
+
+            onAllNodesWithContentDescription("More")[1].performClick()
+            step()
+            onNodeWithText("Remove from this playlist").performClick()
+            step()
+
+            val confirmation = onNodeWithText("Removed from the playlist").assertIsDisplayed()
+                .captureToImage().toPixelMap()
+            val graphitePixels = (0 until confirmation.height).sumOf { y ->
+                (0 until confirmation.width).count { x -> confirmation[x, y] == PlatterColors.Graphite }
+            }
+            assertTrue(graphitePixels > confirmation.width * confirmation.height / 2)
+            assertEquals(listOf("s4-2", "s5-3"), fake.playlistSongs("p1"))
+            app.shutdown()
+        }
+    }
+
+    @Test
     fun `an album goes into a playlist from its menu`() = FakeSubsonic().use { fake ->
         runDesktopComposeUiTest(1280, 800) {
             val app = app(fake)
@@ -324,6 +382,7 @@ class InteractionTest {
 
             assertEquals(listOf("s2-1", "s2-2", "s2-1", "s2-2", "s2-3", "s2-4", "s2-5"), fake.playlistSongs("p2"))
             assertNull(app.dialog, "the dialog closes once a playlist is chosen")
+            onNodeWithText("Added to Focus").assertIsDisplayed()
             app.shutdown()
         }
     }
@@ -346,7 +405,7 @@ class InteractionTest {
             onAllNodes(hasSetTextAction()).onLast().performTextInput("Road trip")
             onNodeWithText("Create").performClick()
             step()
-            waitUntil("the playlist to be made") { "Road trip" in fake.playlistNames() }
+            onNodeWithText("Added to Road trip").assertIsDisplayed()
             assertEquals(listOf("s2-1"), fake.playlistSongs("p3"))
             app.shutdown()
         }

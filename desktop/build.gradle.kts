@@ -7,7 +7,7 @@ plugins {
 }
 
 /** The one place the version is written: the installer, the running app (`-Dplatter.version`) and the updater all read it. */
-val platterVersion = "1.1.3"
+val platterVersion = "1.1.4"
 
 group = "com.platter"
 version = platterVersion
@@ -25,8 +25,23 @@ sourceSets.main {
     resources.srcDir("../automix-common/src/main/resources")
 }
 
+val playlistIconsDirectory = layout.buildDirectory.dir("playlist-icons")
+val copyPlaylistIcons by tasks.registering(Sync::class) {
+    from("../app/src/main/res/drawable") {
+        include("ic_playlist_private.xml", "ic_playlist_public.xml")
+        into("drawable")
+    }
+    into(playlistIconsDirectory)
+}
+
+compose.resources {
+    packageOfResClass = "com.platter.desktop.resources"
+    customDirectory("main", layout.dir(copyPlaylistIcons.map { it.destinationDir }))
+}
+
 dependencies {
     implementation(compose.desktop.currentOs)
+    implementation(compose.components.resources)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
 

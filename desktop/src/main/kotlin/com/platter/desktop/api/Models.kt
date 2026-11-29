@@ -367,8 +367,9 @@ class Playlist {
     var songCount: Int? = null
     var duration: Int? = null
 
+    // Navidrome omits this field for private playlists.
     @SerializedName("public")
-    var isPublic: Boolean? = null
+    var isPublic: Boolean = false
 
     @SerializedName("readonly")
     var readOnly: Boolean = false

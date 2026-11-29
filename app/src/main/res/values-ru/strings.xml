@@ -241,6 +241,9 @@
     <string name="playlist_make_public">Сделать публичным</string>
     <string name="playlist_make_private">Сделать приватным</string>
     <string name="playlist_visibility_update_failed">Не удалось изменить видимость плейлиста</string>
+    <string name="playlist_track_added">Добавлено в «%1$s»</string>
+    <string name="playlist_add_track_failed">Не удалось добавить трек в плейлист</string>
+    <string name="playlist_create_failed">Не удалось создать плейлист</string>
     <string name="menu_unpin_button">Убрать с главного экрана</string>
     <string name="player_download_button">Скачать трек</string>
     <string name="player_download_button_downloaded">Удалить загрузку</string>

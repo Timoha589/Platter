@@ -25,8 +25,9 @@ open class Playlist(
     @Ignore
     var owner: String? = null
     @Ignore
+    // Navidrome omits this field for private playlists.
     @SerializedName("public")
-    var isUniversal: Boolean? = null
+    var isUniversal: Boolean = false
     @Ignore
     @SerializedName("readonly")
     var readOnly: Boolean = false

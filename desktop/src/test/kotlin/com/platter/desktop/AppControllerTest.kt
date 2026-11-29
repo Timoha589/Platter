@@ -174,12 +174,11 @@ class AppControllerTest {
         val late = app.playlists.first { it.id == "p1" }
 
         app.addToPlaylist(late, listOf(song("s2-1"), song("s2-2")))
-        waitUntil("songs to be added") { fake.playlistSongs("p1")?.size == 5 }
+        waitUntil("the add confirmation") { app.toast == "Added to Late night" }
         assertEquals(listOf("s1-1", "s4-2", "s5-3", "s2-1", "s2-2"), fake.playlistSongs("p1"))
-        assertEquals("Added to Late night", app.toast)
 
         app.removeFromPlaylist("p1", 1)
-        waitUntil("a song to be removed") { fake.playlistSongs("p1")?.size == 4 }
+        waitUntil("the removal confirmation") { app.toast == "Removed from the playlist" }
         assertEquals(listOf("s1-1", "s5-3", "s2-1", "s2-2"), fake.playlistSongs("p1"))
 
         val songs = fake.playlistSongs("p1")!!.map(::song)
@@ -192,7 +191,7 @@ class AppControllerTest {
     fun `a playlist can be made, renamed and deleted`() = FakeSubsonic().use { fake ->
         val app = app(fake)
         app.createPlaylist("  Road trip  ", listOf(song("s1-1"), song("s1-2")))
-        waitUntil("the playlist to exist") { "Road trip" in fake.playlistNames() }
+        waitUntil("the add confirmation") { app.toast == "Added to Road trip" }
         assertEquals(listOf("s1-1", "s1-2"), fake.playlistSongs("p3"))
         waitUntil("the sidebar list to refresh") { app.playlists.any { it.name == "Road trip" } }
 

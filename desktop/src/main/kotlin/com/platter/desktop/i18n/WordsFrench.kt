@@ -314,6 +314,7 @@ internal val FRENCH: Map<String, String> = mapOf(
     "Remove from downloads" to "Retirer des téléchargements",
     "Remove from queue" to "Retirer de la file d'attente",
     "Remove from this playlist" to "Retirer de cette playlist",
+    "Removed from the playlist" to "Morceau retiré de la playlist",
     "Rename playlist" to "Renommer la playlist",
     "Rename…" to "Renommer…",
     "Repeat" to "Répéter",

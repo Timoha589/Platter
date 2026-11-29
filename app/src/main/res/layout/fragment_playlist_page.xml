@@ -103,7 +103,10 @@
                 <TextView
                     android:id="@+id/playlist_caption_label"
                     style="@style/PageHeaderCaption"
+                    android:layout_width="wrap_content"
                     android:accessibilityLiveRegion="polite"
+                    android:drawablePadding="@dimen/spacing_8"
+                    android:drawableTint="@color/subtitleTextColor"
                     android:text="@string/label_role_playlist" />
             </LinearLayout>
 

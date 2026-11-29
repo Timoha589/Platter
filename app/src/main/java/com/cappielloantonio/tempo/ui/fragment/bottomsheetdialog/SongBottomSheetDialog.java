@@ -194,14 +194,14 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
             removeFromPlaylist.setEnabled(false);
 
             songBottomSheetViewModel.removeFromPlaylist(playlist).observe(getViewLifecycleOwner(), isRemoved -> {
-                if (isRemoved != null && isRemoved) {
+                boolean removed = Boolean.TRUE.equals(isRemoved);
+                if (removed) {
                     getParentFragmentManager().setFragmentResult(Constants.PLAYLIST_EDITED, new Bundle());
-                    Toast.makeText(requireContext(), R.string.song_bottom_sheet_removed_from_playlist, Toast.LENGTH_SHORT).show();
-                } else {
-                    Toast.makeText(requireContext(), R.string.song_bottom_sheet_remove_from_playlist_error, Toast.LENGTH_SHORT).show();
                 }
-
+                MainActivity activity = (MainActivity) requireActivity();
                 dismissBottomSheet();
+                activity.showFeedback(activity.getText(removed ? R.string.song_bottom_sheet_removed_from_playlist
+                        : R.string.song_bottom_sheet_remove_from_playlist_error));
             });
         });
 

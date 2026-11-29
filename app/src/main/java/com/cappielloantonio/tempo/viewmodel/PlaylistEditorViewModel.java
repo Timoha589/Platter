@@ -37,8 +37,8 @@ public class PlaylistEditorViewModel extends AndroidViewModel {
         sharingRepository = new SharingRepository();
     }
 
-    public void createPlaylist(String name) {
-        playlistRepository.createPlaylist(null, name, new ArrayList(Collections.singletonList(toAdd.getId())));
+    public LiveData<Boolean> createPlaylist(String name) {
+        return playlistRepository.createPlaylist(name, new ArrayList<>(Collections.singletonList(toAdd.getId())));
     }
 
     public void updatePlaylist(String name) {

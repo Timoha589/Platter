@@ -314,6 +314,7 @@ internal val KOREAN: Map<String, String> = mapOf(
     "Remove from downloads" to "다운로드에서 제거",
     "Remove from queue" to "대기열에서 제거",
     "Remove from this playlist" to "이 플레이리스트에서 제거",
+    "Removed from the playlist" to "플레이리스트에서 곡을 삭제했습니다",
     "Rename playlist" to "플레이리스트 이름 바꾸기",
     "Rename…" to "이름 바꾸기…",
     "Repeat" to "반복",

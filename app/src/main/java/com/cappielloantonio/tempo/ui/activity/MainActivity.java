@@ -12,6 +12,7 @@ import android.util.Log;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.core.view.ViewCompat;
@@ -236,6 +237,23 @@ public class MainActivity extends BaseActivity {
 
     public void showFeedback(CharSequence message) {
         feedbackBanner.show(message, 3500);
+    }
+
+    public void showPlaylistTrackAddition(LiveData<Boolean> request, String playlistName, @Nullable String playlistId) {
+        request.observe(this, added -> {
+            request.removeObservers(this);
+            if (!added) {
+                showFeedback(playlistId == null ? R.string.playlist_create_failed : R.string.playlist_add_track_failed);
+                return;
+            }
+
+            showFeedback(getString(R.string.playlist_track_added, playlistName));
+            if (playlistId != null) {
+                Bundle result = new Bundle();
+                result.putString(Constants.PLAYLIST_ID, playlistId);
+                navHostFragment.getChildFragmentManager().setFragmentResult(Constants.PLAYLIST_EDITED, result);
+            }
+        });
     }
 
     @Override

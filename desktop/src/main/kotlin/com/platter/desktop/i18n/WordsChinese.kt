@@ -314,6 +314,7 @@ internal val CHINESE: Map<String, String> = mapOf(
     "Remove from downloads" to "从下载中移除",
     "Remove from queue" to "从队列中移除",
     "Remove from this playlist" to "从此播放列表移除",
+    "Removed from the playlist" to "已从播放列表中移除曲目",
     "Rename playlist" to "重命名播放列表",
     "Rename…" to "重命名…",
     "Repeat" to "重复",

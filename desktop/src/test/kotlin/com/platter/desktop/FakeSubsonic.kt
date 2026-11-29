@@ -237,8 +237,9 @@ class FakeSubsonic : AutoCloseable {
     private fun playlistJson(id: String, withSongs: Boolean): String {
         val p = playlistsState[id] ?: return """{"id":"$id","name":"gone","songCount":0,"duration":0}"""
         val cover = p.coverArt?.let { ""","coverArt":"$it"""" }.orEmpty()
+        val visibility = if (p.isPublic) ""","public":true""" else ""
         val entries = if (withSongs) ""","entry":[${p.songs.joinToString(",") { songJsonById(it) }}]""" else ""
-        return """{"id":"$id","name":"${p.name}","owner":"${p.owner}","public":${p.isPublic},"songCount":${p.songs.size},"duration":${p.songs.size * 200}$cover$entries}"""
+        return """{"id":"$id","name":"${p.name}","owner":"${p.owner}","songCount":${p.songs.size},"duration":${p.songs.size * 200}$visibility$cover$entries}"""
     }
 
     private fun createPlaylist(url: HttpUrl): MockResponse {

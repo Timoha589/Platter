@@ -314,6 +314,7 @@ internal val RUSSIAN: Map<String, String> = mapOf(
     "Remove from downloads" to "Убрать из загрузок",
     "Remove from queue" to "Убрать из очереди",
     "Remove from this playlist" to "Удалить из этого плейлиста",
+    "Removed from the playlist" to "Трек удалён из плейлиста",
     "Rename playlist" to "Переименовать плейлист",
     "Rename…" to "Переименовать…",
     "Repeat" to "Повтор",

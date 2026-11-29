@@ -1287,23 +1287,34 @@ class AppController(
     }
 
     fun addToPlaylist(playlist: Playlist, songs: List<Song>) {
+        val library = client ?: return
         val id = playlist.id ?: return
         val ids = songs.mapNotNull { it.id }
+        if (ids.isEmpty()) return
         act(t("Could not add to the playlist")) {
-            client?.addToPlaylist(id, ids)
+            library.addToPlaylist(id, ids)
+            if (client !== library) return@act
             playlistChanged()
             showToast(t("Added to %s", playlist.name.orEmpty()))
         }
     }
 
     fun createPlaylist(name: String, songs: List<Song> = emptyList()) {
+        val library = client ?: return
         val clean = name.trim()
         if (clean.isEmpty()) return
+        val ids = songs.mapNotNull { it.id }
+        if (songs.isNotEmpty() && ids.isEmpty()) return
         act(t("Could not create the playlist")) {
-            val created = client?.createPlaylist(clean, songs.mapNotNull { it.id })
+            val created = library.createPlaylist(clean, ids)
+            if (client !== library) return@act
             playlistChanged()
-            showToast(t("Created %s", clean))
-            if (songs.isEmpty()) created?.id?.let { navigate(Screen.Playlist(it)) }
+            if (ids.isEmpty()) {
+                showToast(t("Created %s", clean))
+                created?.id?.let { navigate(Screen.Playlist(it)) }
+            } else {
+                showToast(t("Added to %s", clean))
+            }
         }
     }
 
@@ -1347,9 +1358,12 @@ class AppController(
 
     /** [index] is the song's place in the playlist, so a song listed twice loses only the one that was picked. */
     fun removeFromPlaylist(playlistId: String, index: Int) {
+        val library = client ?: return
         act(t("Could not remove the song")) {
-            client?.removeFromPlaylist(playlistId, listOf(index))
+            library.removeFromPlaylist(playlistId, listOf(index))
+            if (client !== library) return@act
             playlistChanged()
+            showToast(t("Removed from the playlist"))
         }
     }
 

@@ -165,11 +165,11 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
         if (playlistMenu == null) return;
         boolean editable = playlistPageViewModel.ownsPlaylist(playlistDetails) && !playlistDetails.getReadOnly();
         boolean ready = playlistPageViewModel.getVisibilityChange().getValue() == PlaylistPageViewModel.VisibilityChange.IDLE;
-        Boolean isPublic = editable ? playlistDetails.isUniversal() : null;
+        boolean isPublic = editable && playlistDetails.isUniversal();
         playlistMenu.findItem(R.id.action_make_playlist_public)
-                .setVisible(editable && !Boolean.TRUE.equals(isPublic)).setEnabled(ready);
+                .setVisible(editable && !isPublic).setEnabled(ready);
         playlistMenu.findItem(R.id.action_make_playlist_private)
-                .setVisible(editable && !Boolean.FALSE.equals(isPublic)).setEnabled(ready);
+                .setVisible(editable && isPublic).setEnabled(ready);
     }
 
     @Override
@@ -381,7 +381,10 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
         // A track taken out of the playlist from its own menu is taken out on
         // the server; this is the page hearing about it and reading the
         // playlist back.
-        getParentFragmentManager().setFragmentResultListener(Constants.PLAYLIST_EDITED, getViewLifecycleOwner(), (key, result) -> loadPlaylist());
+        getParentFragmentManager().setFragmentResultListener(Constants.PLAYLIST_EDITED, getViewLifecycleOwner(), (key, result) -> {
+            String id = result.getString(Constants.PLAYLIST_ID);
+            if (id == null || id.equals(playlistPageViewModel.getPlaylist().getId())) loadPlaylist();
+        });
     }
 
     private void loadPlaylist() {
@@ -416,15 +419,18 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
 
     private void showPlaylistCaption(int songCount, long duration) {
         String caption = MusicUtil.getPlaylistCaption(requireContext(), songCount, duration);
-        Boolean isPublic = playlistPageViewModel.ownsPlaylist(playlistDetails) ? playlistDetails.isUniversal() : null;
-        if (isPublic == null) {
-            bind.playlistCaptionLabel.setText(caption);
-            bind.playlistCaptionLabel.setContentDescription(null);
-        } else {
-            bind.playlistCaptionLabel.setText(caption + "\u00a0\u00a0" + (isPublic ? "🔓" : "🔒"));
+        bind.playlistCaptionLabel.setText(caption);
+
+        int icon = 0;
+        CharSequence description = null;
+        if (playlistPageViewModel.ownsPlaylist(playlistDetails)) {
+            boolean isPublic = playlistDetails.isUniversal();
+            icon = isPublic ? R.drawable.ic_playlist_public : R.drawable.ic_playlist_private;
             int label = isPublic ? R.string.playlist_visibility_public : R.string.playlist_visibility_private;
-            bind.playlistCaptionLabel.setContentDescription(caption + ". " + getString(label));
+            description = caption + ". " + getString(label);
         }
+        bind.playlistCaptionLabel.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, icon, 0);
+        bind.playlistCaptionLabel.setContentDescription(description);
     }
 
     private void initializeMediaBrowser() {
