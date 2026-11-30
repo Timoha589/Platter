@@ -52,6 +52,8 @@ data class PlayerState(
     val pausedAtNanos: Long? = null,
     /** Changes when the playback clock needs a new anchor, including seeks and resumes. */
     val timelineRevision: Long = 0,
+    /** Monotonic time of the last position event from VLC. */
+    val positionSampledAtNanos: Long? = null,
 ) {
     val current: Song? get() = queue.current
     val autoMixTransition: FadeTransition? get() = fadeTransition?.takeIf { it.mode == FadeMode.AutoMix }
@@ -171,10 +173,20 @@ class PlayerController(
     private var outgoingCueRate = 1f
     private var rateRecovery: ScheduledFuture<*>? = null
 
-    private var activeMixRate = 1f
+    @Volatile private var activeMixRate = 1f
     internal val incomingPlaybackRate: Float get() = player?.status()?.rate() ?: 1f
     internal val outgoingPlaybackRate: Float get() = outgoing?.status()?.rate() ?: 1f
     internal val playbackVolume: Int get() = player?.audio()?.volume() ?: -1
+
+    /** VLC position events are too far apart for a syllable. Advance between samples while the lyrics are visible. */
+    internal fun lyricsPositionMs(): Long {
+        val s = state.value
+        val sampledAt = s.positionSampledAtNanos ?: return s.positionMs
+        val now = if (s.isPlaying) System.nanoTime() else s.pausedAtNanos ?: return s.positionMs
+        val elapsed = ((now - sampledAt) / 1_000_000.0).coerceIn(0.0, 300.0)
+        val position = s.positionMs + (elapsed * activeMixRate).roundToLong()
+        return if (s.durationMs > 0) position.coerceIn(0L, s.durationMs) else position.coerceAtLeast(0)
+    }
 
     /** Holds the next track paused, ready to come in. Created for each prewarm. */
     @Volatile
@@ -336,7 +348,7 @@ class PlayerController(
             }
             if (mediaPlayer !== player) return
             val generation = started
-            _state.update { it.copy(positionMs = newTime) }
+            _state.update { it.copy(positionMs = newTime, positionSampledAtNanos = sampledAt) }
             if (transitionMode != TransitionMode.Off || playbackVolumePending) command {
                 if (mediaPlayer === player && generation == started) {
                     if (playbackVolumePending && outgoing == null) applyPlaybackVolume(mediaPlayer)
@@ -374,6 +386,7 @@ class PlayerController(
                 error = null,
                 pausedAtNanos = null,
                 timelineRevision = if (it.pausedAtNanos == null) it.timelineRevision else it.timelineRevision + 1,
+                positionSampledAtNanos = if (it.pausedAtNanos == null) it.positionSampledAtNanos else null,
             )
         }
         listen?.resume(System.currentTimeMillis()) ?: return
@@ -528,6 +541,7 @@ class PlayerController(
         _state.update { s ->
             s.copy(
                 positionMs = ms,
+                positionSampledAtNanos = null,
                 upcomingOverlap = s.upcomingOverlap?.takeIf { ms <= it.rangeMs.first - 1_000 },
                 timelineRevision = s.timelineRevision + 1,
             )
@@ -664,7 +678,7 @@ class PlayerController(
         abortFade(restoreVolume = false)
         dropPrewarm()
         plannedFor = null
-        _state.update { it.copy(upcomingOverlap = null, incomingOverlap = null, pausedAtNanos = null) }
+        _state.update { it.copy(upcomingOverlap = null, incomingOverlap = null, pausedAtNanos = null, positionSampledAtNanos = null) }
         restoredPosition = null
         started++
         failed = false
@@ -1101,6 +1115,7 @@ class PlayerController(
         _state.update {
             it.copy(
                 queue = it.queue.jumpTo(plan.toIndex), positionMs = cueMs, durationMs = durationMs, error = null,
+                positionSampledAtNanos = null,
                 fadeTransition = FadeTransition(before.current?.coverArtId, fadeMode),
                 upcomingOverlap = null,
                 incomingOverlap = incomingOverlap,

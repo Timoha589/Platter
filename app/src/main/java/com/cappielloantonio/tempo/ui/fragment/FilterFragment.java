@@ -93,11 +93,10 @@ public class FilterFragment extends Fragment {
 
     private void setFilterChips() {
         filterViewModel.getGenreList().observe(getViewLifecycleOwner(), genres -> {
-            // A failed request: nothing to offer, as before it reported one.
+            bind.filterSkeleton.setVisibility(View.GONE);
             if (genres == null) return;
 
-            bind.loadingProgressBar.setVisibility(View.GONE);
-            bind.filterContainer.setVisibility(View.VISIBLE);
+            bind.filtersChipsGroup.setVisibility(View.VISIBLE);
             // In the order of the names shown, not the server's.
             Collator collator = Collator.getInstance(Locale.getDefault());
             collator.setStrength(Collator.PRIMARY);

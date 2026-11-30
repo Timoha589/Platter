@@ -11,5 +11,5 @@ import retrofit2.http.QueryMap;
 
 public interface OpenService {
     @GET("getLyricsBySongId")
-    Call<ApiResponse> getLyricsBySongId(@QueryMap Map<String, String> params, @Query("id") String id);
+    Call<ApiResponse> getLyricsBySongId(@QueryMap Map<String, String> params, @Query("id") String id, @Query("enhanced") Boolean enhanced);
 }

@@ -69,7 +69,8 @@ public class LyricsRepository {
                     .enqueue(new Callback<ApiResponse>() {
                         @Override
                         public void onResponse(@NonNull Call<ApiResponse> call, @NonNull Response<ApiResponse> response) {
-                            if (response.isSuccessful() && response.body() != null && response.body().getSubsonicResponse().getLyricsList() != null) {
+                            if (response.isSuccessful() && response.body() != null && response.body().getSubsonicResponse() != null
+                                    && response.body().getSubsonicResponse().getLyricsList() != null) {
                                 LyricsList fresh = response.body().getSubsonicResponse().getLyricsList();
                                 String freshJson = gson.toJson(fresh);
 
@@ -78,12 +79,14 @@ public class LyricsRepository {
 
                                 lyricsList.setValue(fresh);
                                 keepIfDownloaded(new OfflineLyrics(id, null, freshJson));
+                            } else if (savedJson == null) {
+                                lyricsList.setValue(null);
                             }
                         }
 
                         @Override
                         public void onFailure(@NonNull Call<ApiResponse> call, @NonNull Throwable t) {
-
+                            if (savedJson == null) lyricsList.setValue(null);
                         }
                     }));
         });
@@ -92,7 +95,7 @@ public class LyricsRepository {
     }
 
     public MutableLiveData<String> getLyrics(Child song) {
-        MutableLiveData<String> lyrics = new MutableLiveData<>(null);
+        MutableLiveData<String> lyrics = new MutableLiveData<>();
         String id = song.getId();
 
         executor.execute(() -> {
@@ -107,19 +110,22 @@ public class LyricsRepository {
                     .enqueue(new Callback<ApiResponse>() {
                         @Override
                         public void onResponse(@NonNull Call<ApiResponse> call, @NonNull Response<ApiResponse> response) {
-                            if (response.isSuccessful() && response.body() != null && response.body().getSubsonicResponse().getLyrics() != null) {
+                            if (response.isSuccessful() && response.body() != null && response.body().getSubsonicResponse() != null
+                                    && response.body().getSubsonicResponse().getLyrics() != null) {
                                 String fresh = response.body().getSubsonicResponse().getLyrics().getValue();
 
-                                if (Objects.equals(fresh, savedValue)) return;
+                                if (savedValue != null && Objects.equals(fresh, savedValue)) return;
 
                                 lyrics.setValue(fresh);
                                 keepIfDownloaded(new OfflineLyrics(id, fresh, null));
+                            } else if (savedValue == null) {
+                                lyrics.setValue(null);
                             }
                         }
 
                         @Override
                         public void onFailure(@NonNull Call<ApiResponse> call, @NonNull Throwable t) {
-
+                            if (savedValue == null) lyrics.setValue(null);
                         }
                     }));
         });

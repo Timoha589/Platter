@@ -62,6 +62,7 @@ import com.platter.desktop.ui.PlatterColors
 import com.platter.desktop.ui.PlatterShapes
 import com.platter.desktop.ui.PlatterSpacing
 import com.platter.desktop.ui.PlayCircle
+import com.platter.desktop.ui.PlaylistSkeleton
 import com.platter.desktop.ui.TABLE_ALBUM_MIN_WIDTH
 import com.platter.desktop.ui.formatTotal
 import com.platter.desktop.ui.rememberCoverTint
@@ -80,7 +81,7 @@ fun PlaylistPage(app: AppController, id: String) {
     val loader = rememberLoader(Triple(client, id, app.playlistVersion)) { client.playlist(id) }
     val player by app.player.state.collectAsState()
 
-    LoadView(loader) { playlist ->
+    LoadView(loader, loading = { PlaylistSkeleton() }) { playlist ->
         val songs = playlist.entries.orEmpty()
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val showAlbum = maxWidth >= TABLE_ALBUM_MIN_WIDTH

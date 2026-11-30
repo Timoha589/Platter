@@ -15,6 +15,7 @@ import androidx.media3.session.MediaBrowser;
 import androidx.media3.session.SessionToken;
 import androidx.navigation.Navigation;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.ConcatAdapter;
 
 import com.cappielloantonio.tempo.R;
 import com.cappielloantonio.tempo.databinding.FragmentPodcastChannelPageBinding;
@@ -24,6 +25,7 @@ import com.cappielloantonio.tempo.service.MediaService;
 import com.cappielloantonio.tempo.subsonic.models.PodcastEpisode;
 import com.cappielloantonio.tempo.ui.activity.MainActivity;
 import com.cappielloantonio.tempo.ui.adapter.PodcastEpisodeAdapter;
+import com.cappielloantonio.tempo.ui.adapter.SkeletonAdapter;
 import com.cappielloantonio.tempo.util.Constants;
 import com.cappielloantonio.tempo.util.MusicUtil;
 import com.cappielloantonio.tempo.util.UIUtil;
@@ -109,26 +111,15 @@ public class PodcastChannelPageFragment extends Fragment implements ClickCallbac
         bind.podcastEpisodesRecyclerView.addItemDecoration(UIUtil.getDividerItemDecoration(requireContext()));
 
         podcastEpisodeAdapter = new PodcastEpisodeAdapter(this);
-        bind.podcastEpisodesRecyclerView.setAdapter(podcastEpisodeAdapter);
+        SkeletonAdapter skeleton = new SkeletonAdapter(R.layout.skeleton_item_podcast_episode, 4);
+        bind.podcastEpisodesRecyclerView.setAdapter(new ConcatAdapter(skeleton, podcastEpisodeAdapter));
         podcastChannelPageViewModel.getPodcastChannelEpisodes().observe(getViewLifecycleOwner(), channels -> {
-            if (channels == null) {
-                if (bind != null) {
-                    bind.podcastEpisodesRecyclerView.setVisibility(View.GONE);
-                }
-            } else {
-                if (bind != null) {
-                    bind.podcastEpisodesRecyclerView.setVisibility(View.VISIBLE);
-                }
-
-                if (!channels.isEmpty() && channels.get(0) != null && channels.get(0).getEpisodes() != null) {
-                    List<PodcastEpisode> availableEpisode = channels.get(0).getEpisodes();
-
-                    if (bind != null && availableEpisode != null) {
-                        bind.podcastEpisodesRecyclerView.setVisibility(availableEpisode.isEmpty() ? View.GONE : View.VISIBLE);
-                        podcastEpisodeAdapter.setItems(availableEpisode);
-                    }
-                }
-            }
+            if (bind == null) return;
+            skeleton.hide();
+            List<PodcastEpisode> episodes = channels.isEmpty() || channels.get(0) == null
+                    ? null : channels.get(0).getEpisodes();
+            bind.podcastEpisodesRecyclerView.setVisibility(episodes == null || episodes.isEmpty() ? View.GONE : View.VISIBLE);
+            if (episodes != null) podcastEpisodeAdapter.setItems(episodes);
         });
     }
 

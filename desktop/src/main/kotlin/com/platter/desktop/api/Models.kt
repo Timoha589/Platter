@@ -65,6 +65,7 @@ internal class AlbumInfo {
 
 class OpenSubsonicExtension {
     var name: String? = null
+    var versions: List<Int>? = null
 }
 
 /** The queue the server keeps for the user, so another device can pick it up. */
@@ -200,6 +201,7 @@ class StructuredLyrics {
     /** songLyrics v2: `main`, `translation` or `pronunciation`; absent on a v1 server, where every layer is the main one. */
     var kind: String? = null
     var line: List<LyricLine>? = null
+    var cueLine: List<LyricCueLine?>? = null
 
     companion object {
         const val KIND_MAIN = "main"
@@ -211,6 +213,20 @@ class LyricLine {
     /** Milliseconds; absent on lyrics that are not timed. */
     var start: Int? = null
     var value: String? = null
+}
+
+class LyricCueLine {
+    var index: Int? = null
+    var value: String? = null
+    var end: Int? = null
+    var cue: List<LyricCue?>? = null
+}
+
+class LyricCue {
+    var start: Int? = null
+    var end: Int? = null
+    var byteStart: Int? = null
+    var byteEnd: Int? = null
 }
 
 /** The old `getLyrics`: plain text, found by artist and title. */

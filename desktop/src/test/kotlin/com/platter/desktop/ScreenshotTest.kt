@@ -3,22 +3,33 @@
 package com.platter.desktop
 
 import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import com.platter.desktop.api.Auth
 import com.platter.desktop.api.Credentials
+import com.platter.desktop.api.Song
 import com.platter.desktop.data.SettingsStore
+import com.platter.desktop.deemix.DeezerHit
 import com.platter.desktop.ui.PlatterColors
 import com.platter.desktop.ui.PlatterTheme
 import com.platter.desktop.ui.Shell
@@ -30,8 +41,14 @@ import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -212,6 +229,178 @@ class ScreenshotTest {
             app.navigate(Screen.Artist("ar30"))
             shoot("52-artist-collaborations")
             app.shutdown()
+        }
+    }
+
+    @Test
+    fun `home rails replace skeletons as their own requests finish`() = FakeSubsonic().use { fake ->
+        val allowPlaylists = CountDownLatch(1)
+        val allowAlbums = CountDownLatch(1)
+        val dispatcher = fake.server.dispatcher
+        fake.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val gate = when (request.requestUrl?.pathSegments?.lastOrNull()?.removeSuffix(".view")) {
+                    "getPlaylists" -> allowPlaylists
+                    "getAlbumList2" -> allowAlbums.takeIf { request.requestUrl?.queryParameter("type") == "newest" }
+                    else -> null
+                }
+                if (gate != null && !gate.await(15, TimeUnit.SECONDS)) return MockResponse().setResponseCode(503)
+                return dispatcher.dispatch(request)
+            }
+        }
+        runDesktopComposeUiTest(1280, 800) {
+            val app = app(fake, "home loading")
+            try {
+                val visible = setOf(HomeSection.Pinned, HomeSection.RecentlyAdded)
+                app.saveHomeLayout(HomeSection.entries, HomeSection.entries.filterNot { it in visible }.toSet())
+                app.togglePin("p1")
+                stopClock()
+                setContent { PlatterTheme { Shell(app) } }
+                val skeletons = onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate))
+
+                shoot("19-home-loading")
+                skeletons.assertCountEquals(3) // Two home rails and the sidebar playlists.
+                onNodeWithContentDescription("Refresh").assertDoesNotExist()
+
+                allowAlbums.countDown()
+                settle()
+                skeletons.assertCountEquals(2)
+                onNodeWithContentDescription("Refresh").assertExists()
+
+                allowPlaylists.countDown()
+                settle()
+                skeletons.assertCountEquals(0)
+                onAllNodesWithText("Late night").assertCountEquals(2)
+            } finally {
+                allowAlbums.countDown()
+                allowPlaylists.countDown()
+                app.shutdown()
+            }
+        }
+    }
+
+    @Test
+    fun `screens show their skeletons until content or a terminal state arrives`() = FakeSubsonic().use { fake ->
+        class Hold(val path: String, val reply: MockResponse? = null, val offset: Int? = null) {
+            val requested = CountDownLatch(1)
+            val release = CountDownLatch(1)
+        }
+
+        val held = AtomicReference<Hold?>()
+        fun albumPage(range: IntRange): MockResponse {
+            val albums = range.joinToString(",") { """{"id":"fixture-$it","name":"Fixture album $it","artist":"Fixture artist"}""" }
+            return MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"subsonic-response":{"status":"ok","version":"1.16.1","albumList2":{"album":[$albums]}}}""")
+        }
+        val dispatcher = fake.server.dispatcher
+        fake.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl
+                val path = url?.encodedPath?.removeSuffix(".view")
+                val offset = url?.queryParameter("offset")?.toIntOrNull() ?: 0
+                val hold = held.get()?.takeIf { path == it.path && (it.offset == null || offset == it.offset) }
+                if (hold != null) {
+                    hold.requested.countDown()
+                    if (!hold.release.await(15, TimeUnit.SECONDS)) return MockResponse().setResponseCode(503)
+                    hold.reply?.let { return it.clone() }
+                }
+                if (path == "/rest/getAlbumList2" && url?.queryParameter("type") == "frequent" && offset == 0) {
+                    return albumPage(0..59)
+                }
+                return dispatcher.dispatch(request)
+            }
+        }
+
+        runDesktopComposeUiTest(1280, 800) {
+            val app = app(fake, "content skeletons", wave = true) {
+                deemixUrl = fake.url
+                sealedDeemixPassword = com.platter.desktop.data.Secrets.seal("deemixpw")
+            }
+            val skeletons = onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate))
+            fun verify(hold: Hold, readyText: String, screenshot: String? = null, pendingText: String? = null, show: () -> Unit) {
+                held.set(hold)
+                try {
+                    show()
+                    waitUntil("skeleton for ${hold.path}", 8_000) {
+                        mainClock.advanceTimeByFrame()
+                        hold.requested.count == 0L && skeletons.fetchSemanticsNodes().isNotEmpty() &&
+                            (pendingText == null || onAllNodesWithText(pendingText).fetchSemanticsNodes().isNotEmpty())
+                    }
+                    if (screenshot != null) {
+                        mainClock.advanceTimeBy(400)
+                        ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(outDir, "$screenshot.png"))
+                    }
+                } finally {
+                    hold.release.countDown()
+                    held.set(null)
+                }
+                waitUntil("$readyText after ${hold.path}", 8_000) {
+                    mainClock.advanceTimeByFrame()
+                    skeletons.fetchSemanticsNodes().isEmpty() && onAllNodesWithText(readyText).fetchSemanticsNodes().isNotEmpty()
+                }
+            }
+
+            try {
+                stopClock()
+                app.choose("library.tab", "Playlists")
+                app.navigate(Screen.Library)
+                verify(Hold("/rest/getPlaylists"), "Late night", "skeleton-playlists") {
+                    setContent { PlatterTheme { Shell(app) } }
+                }
+                verify(Hold("/rest/getArtists"), "Miles Davis", "skeleton-library-artists") {
+                    onNodeWithText("Artists").performClick()
+                }
+                verify(Hold("/rest/getGenres"), "Jazz") { onNodeWithText("Genres").performClick() }
+                verify(Hold("/rest/getAlbum"), "Kind of Blue", "skeleton-album") {
+                    runOnIdle { app.navigate(Screen.Album("a0")) }
+                }
+                verify(Hold("/rest/getTopSongs"), "Popular", "skeleton-artist-section") {
+                    runOnIdle { app.navigate(Screen.Artist("ar0")) }
+                }
+                verify(Hold("/rest/getPlaylist"), "Late night", "skeleton-playlist") {
+                    runOnIdle { app.navigate(Screen.Playlist("p1")) }
+                }
+                verify(Hold("/rest/getStarred2"), "Liked Songs") { runOnIdle { app.navigate(Screen.Liked) } }
+                verify(Hold("/rest/getStarred2"), "Daft Punk") {
+                    runOnIdle { app.forgetLiked(); app.navigate(Screen.LikedArtists) }
+                }
+                verify(Hold("/rest/getPodcasts"), "Tech Talk") { runOnIdle { app.navigate(Screen.Podcast("c1")) } }
+                verify(Hold("/deezer/album/201"), "Abbey Road") {
+                    runOnIdle { app.navigate(Screen.Deezer(DeezerHit.Kind.ALBUM, 201)) }
+                }
+                verify(Hold("/rest/getAlbumList2", MockResponse().setResponseCode(503)), "Could not load this", "skeleton-genre") {
+                    runOnIdle { app.navigate(Screen.Genre("Jazz")) }
+                }
+                verify(Hold("/rest/getAlbumList2", albumPage(IntRange.EMPTY)), "Nothing here yet") {
+                    runOnIdle { app.navigate(Screen.Genre("Empty")) }
+                }
+                verify(Hold("/rest/getAlbumList2", albumPage(60..60), offset = 60), "Fixture album 60", pendingText = "Fixture album 57") {
+                    runOnIdle { app.navigate(Screen.AlbumList("Most played", "frequent")) }
+                    waitUntil("first page of albums", 8_000) {
+                        mainClock.advanceTimeByFrame()
+                        onAllNodesWithText("Fixture album 0").fetchSemanticsNodes().isNotEmpty()
+                    }
+                    onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex) and hasAnyDescendant(hasText("Fixture album 0")))
+                        .performScrollToIndex(56)
+                }
+                verify(Hold("/rest/search3"), "Abbey Road", "skeleton-search") {
+                    runOnIdle { app.searchQuery = "abbey"; app.navigate(Screen.Search) }
+                }
+                verify(Hold("/wave/lyrics/search"), "In lyrics", pendingText = "In lyrics") {
+                    runOnIdle { app.searchQuery = "come together" }
+                }
+                verify(Hold("/api/search-all"), "Get from Deezer", pendingText = "Get from Deezer") {
+                    runOnIdle { app.searchQuery = "beatles" }
+                }
+                verify(Hold("/rest/getLyricsBySongId"), "Line 1 of the song", "skeleton-lyrics") {
+                    runOnIdle {
+                        app.player.play(listOf(Song().apply { id = "s2-1"; title = "Come Together" }))
+                        app.sidePanel = SidePanel.Lyrics
+                    }
+                }
+            } finally {
+                app.shutdown()
+            }
         }
     }
 

@@ -11,6 +11,7 @@ import com.cappielloantonio.tempo.subsonic.models.PodcastChannel;
 import com.cappielloantonio.tempo.subsonic.models.PodcastEpisode;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import retrofit2.Call;
@@ -21,7 +22,7 @@ public class PodcastRepository {
     private static final String TAG = "PodcastRepository";
 
     public MutableLiveData<List<PodcastChannel>> getPodcastChannels(boolean includeEpisodes, String channelId) {
-        MutableLiveData<List<PodcastChannel>> livePodcastChannel = new MutableLiveData<>(new ArrayList<>());
+        MutableLiveData<List<PodcastChannel>> livePodcastChannel = new MutableLiveData<>();
 
         App.getSubsonicClientInstance(false)
                 .getPodcastClient()
@@ -29,14 +30,17 @@ public class PodcastRepository {
                 .enqueue(new Callback<ApiResponse>() {
                     @Override
                     public void onResponse(@NonNull Call<ApiResponse> call, @NonNull Response<ApiResponse> response) {
-                        if (response.isSuccessful() && response.body() != null && response.body().getSubsonicResponse().getPodcasts() != null) {
-                            livePodcastChannel.setValue(response.body().getSubsonicResponse().getPodcasts().getChannels());
+                        List<PodcastChannel> channels = null;
+                        if (response.isSuccessful() && response.body() != null && response.body().getSubsonicResponse() != null
+                                && response.body().getSubsonicResponse().getPodcasts() != null) {
+                            channels = response.body().getSubsonicResponse().getPodcasts().getChannels();
                         }
+                        livePodcastChannel.setValue(channels != null ? channels : Collections.emptyList());
                     }
 
                     @Override
                     public void onFailure(@NonNull Call<ApiResponse> call, @NonNull Throwable t) {
-
+                        livePodcastChannel.setValue(Collections.emptyList());
                     }
                 });
 

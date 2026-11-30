@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.Observer;
+import androidx.lifecycle.Transformations;
 import androidx.media3.common.util.UnstableApi;
 
 import com.cappielloantonio.tempo.interfaces.StarCallback;
@@ -58,8 +59,7 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     private final TrackDetail<Child> liveMedia = new TrackDetail<>();
     private final TrackDetail<AlbumID3> liveAlbum = new TrackDetail<>();
     private final TrackDetail<ArtistID3> liveArtist = new TrackDetail<>();
-    private final TrackDetail<String> liveLyrics = new TrackDetail<>();
-    private final TrackDetail<LyricsList> liveLyricsList = new TrackDetail<>();
+    private final TrackDetail<LyricsContent> liveLyrics = new TrackDetail<>();
 
 
 
@@ -83,7 +83,6 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         liveAlbum.release();
         liveArtist.release();
         liveLyrics.release();
-        liveLyricsList.release();
     }
 
     /**
@@ -272,28 +271,32 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         LikedTracksCache.onLiked(context, media);
     }
 
-    public LiveData<String> getLiveLyrics() {
+    public static final class LyricsContent {
+        private static final LyricsContent LOADING = new LyricsContent(null, null);
+        @Nullable public final String plain;
+        @Nullable public final LyricsList structured;
+
+        private LyricsContent(@Nullable String plain, @Nullable LyricsList structured) {
+            this.plain = plain;
+            this.structured = structured;
+        }
+
+        public boolean isLoading() {
+            return this == LOADING;
+        }
+    }
+
+    public LiveData<LyricsContent> getLyricsContent() {
         return liveLyrics.live();
     }
 
-    public LiveData<LyricsList> getLiveLyricsList() {
-        return liveLyricsList.live();
-    }
-
     public void refreshMediaInfo(Child media) {
-        if (media == null || media.getId() == null) return;
+        if (media == null || media.getId() == null || liveLyrics.isRequestedFor(media.getId())) return;
 
-        if (OpenSubsonicExtensionsUtil.isSongLyricsExtensionAvailable()) {
-            if (liveLyricsList.isRequestedFor(media.getId())) return;
-
-            liveLyrics.clear();
-            liveLyricsList.await(media.getId(), lyricsRepository.getLyricsList(media));
-        } else {
-            if (liveLyrics.isRequestedFor(media.getId())) return;
-
-            liveLyricsList.clear();
-            liveLyrics.await(media.getId(), lyricsRepository.getLyrics(media));
-        }
+        LiveData<LyricsContent> request = OpenSubsonicExtensionsUtil.isSongLyricsExtensionAvailable()
+                ? Transformations.map(lyricsRepository.getLyricsList(media), value -> new LyricsContent(null, value))
+                : Transformations.map(lyricsRepository.getLyrics(media), value -> new LyricsContent(value, null));
+        liveLyrics.await(media.getId(), LyricsContent.LOADING, request);
     }
 
     public LiveData<Child> getLiveMedia() {
@@ -312,6 +315,7 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
                 descriptionLiveData.setValue(null);
 
                 if (mediaId == null || liveMedia.isRequestedFor(mediaId)) return;
+                if (!liveLyrics.isRequestedFor(mediaId) && liveLyrics.live().getValue() != null) liveLyrics.clear();
 
                 /*
                  * The player used to go on showing the previous track until
@@ -327,6 +331,7 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
                 break;
             case Constants.MEDIA_TYPE_PODCAST:
                 liveMedia.clear();
+                if (liveLyrics.live().getValue() != null) liveLyrics.clear();
                 break;
         }
     }

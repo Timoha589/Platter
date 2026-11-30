@@ -45,7 +45,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.text.style.TextOverflow
 import com.platter.desktop.ui.Cover
 import com.platter.desktop.ui.TRACK_TITLE
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,6 +72,10 @@ import com.platter.desktop.ui.OutlinedPill
 import com.platter.desktop.ui.LikedCover
 import com.platter.desktop.ui.PlatterColors
 import com.platter.desktop.ui.PlayCircle
+import com.platter.desktop.ui.PlaylistSkeleton
+import com.platter.desktop.ui.SkeletonGrid
+import com.platter.desktop.ui.SkeletonGroup
+import com.platter.desktop.ui.SkeletonTracks
 import com.platter.desktop.ui.TrackRow
 import com.platter.desktop.ui.rememberLoader
 import kotlinx.coroutines.CancellationException
@@ -131,9 +135,13 @@ private fun <T> rememberPages(
     return pages
 }
 
-/** Under the list: the spinner while a page is on its way, or what went wrong with a way to try again. */
+/** Reserves space for incoming cards or rows while leaving any preceding pages in place. */
 @Composable
-private fun PagesFooter(pages: Pages<*>) {
+private fun PagesFooter(pages: Pages<*>, loading: @Composable () -> Unit) {
+    if (pages.failure == null && !pages.finished && (pages.loading || pages.items.isEmpty())) {
+        loading()
+        return
+    }
     Box(Modifier.fillMaxWidth().height(96.dp), contentAlignment = Alignment.Center) {
         when {
             pages.failure != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -142,7 +150,6 @@ private fun PagesFooter(pages: Pages<*>) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedPill(t("Try again")) { pages.attempt++ }
             }
-            pages.loading -> CircularProgressIndicator(color = PlatterColors.Green, modifier = Modifier.padding(8.dp), strokeWidth = 3.dp)
             pages.items.isEmpty() && pages.finished -> Text(t("Nothing here yet"), style = MaterialTheme.typography.bodyMedium, color = PlatterColors.Mist)
         }
     }
@@ -166,7 +173,9 @@ private fun PagedAlbumGrid(
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) { header() }
         cards(pages.items) { AlbumCard(app, it) }
-        item(span = { GridItemSpan(maxLineSpan) }) { PagesFooter(pages) }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            PagesFooter(pages) { SkeletonGrid(rows = if (pages.items.isEmpty()) 3 else 1) }
+        }
     }
 }
 
@@ -186,7 +195,11 @@ private fun PagedAlbumList(
         items(pages.items) { album ->
             Box(Modifier.padding(horizontal = PlatterSpacing.Bleed)) { AlbumRow(app, album) }
         }
-        item { PagesFooter(pages) }
+        item {
+            PagesFooter(pages) {
+                SkeletonGroup { SkeletonTracks(count = if (pages.items.isEmpty()) 5 else 2, numbered = false) }
+            }
+        }
     }
 }
 
@@ -214,7 +227,7 @@ private fun RecentSongsList(app: AppController, key: Any, title: String, first: 
                 }
             }
             trackTable(app, songs, player.current?.id, showAlbum = maxWidth >= TABLE_ALBUM_MIN_WIDTH)
-            item { PagesFooter(pages) }
+            item { PagesFooter(pages) { SkeletonGroup { SkeletonTracks(count = 2) } } }
         }
     }
 }
@@ -243,7 +256,12 @@ fun AlbumListPage(app: AppController, list: Screen.AlbumList) {
         return
     }
     val history = rememberLoader(client to list) { app.recentlyPlayedSongs(0, PAGE) }
-    LoadView(history) { songs ->
+    LoadView(history, loading = {
+        Column {
+            Title(t(list.title))
+            SkeletonGroup { SkeletonTracks() }
+        }
+    }) { songs ->
         if (songs != null) RecentSongsList(app, client to list, t(list.title), songs)
         else PagedAlbumList(app, key = client to list, header = { Title(t(list.title)) }, fetch = fetch)
     }
@@ -316,7 +334,7 @@ fun LikedPage(app: AppController) {
     val loader = rememberLoader(client) { app.liked().songs.orEmpty() }
     val player by app.player.state.collectAsState()
 
-    LoadView(loader) { songs ->
+    LoadView(loader, loading = { PlaylistSkeleton { LikedCover(232.dp) } }) { songs ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState()) {
             item {
@@ -349,7 +367,12 @@ fun LikedPage(app: AppController) {
 fun LikedArtistsPage(app: AppController) {
     val client = app.client ?: return
     val loader = rememberLoader(client) { app.liked().artists.orEmpty() }
-    LoadView(loader) { artists ->
+    LoadView(loader, loading = {
+        Column {
+            Title(t("Liked artists"))
+            SkeletonGrid(CircleShape)
+        }
+    }) { artists ->
         LazyVerticalGrid(columns = GridCells.Adaptive(PlatterSpacing.CardCell), modifier = Modifier.fillMaxSize(), state = rememberPageGridState()) {
             item(span = { GridItemSpan(maxLineSpan) }) { Title(t("Liked artists")) }
             cards(artists) { ArtistCard(app, it) }

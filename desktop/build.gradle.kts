@@ -7,7 +7,7 @@ plugins {
 }
 
 /** The one place the version is written: the installer, the running app (`-Dplatter.version`) and the updater all read it. */
-val platterVersion = "1.1.5"
+val platterVersion = "1.1.6"
 
 group = "com.platter"
 version = platterVersion
@@ -17,6 +17,7 @@ kotlin {
     sourceSets.named("main") {
         kotlin.srcDir("../search-common/src/main/kotlin")
         kotlin.srcDir("../automix-common/src/main/kotlin")
+        kotlin.srcDir("../lyrics-common/src/main/kotlin")
     }
 }
 

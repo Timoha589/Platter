@@ -1,5 +1,6 @@
 package com.platter.desktop.api
 
+import com.platter.lyrics.KaraokeText
 import java.util.Locale
 
 /** What the lyrics panel shows: timed or untimed lines of one layer, or plain text from the old endpoint. */
@@ -9,6 +10,24 @@ class SongLyrics(val layer: StructuredLyrics?, val plain: String?) {
 
     val isSynced: Boolean get() = LyricsPicker.isSynced(layer)
     val isEmpty: Boolean get() = lines.none { it.isNotBlank() }
+
+    val karaokeByLine: Map<Int, KaraokeText> by lazy {
+        if (!isSynced) return@lazy emptyMap()
+        KaraokeText.byLine(layer?.cueLine.orEmpty().filterNotNull().map { line ->
+            KaraokeText.ByteLine(line.index, line.value, line.end, line.cue.orEmpty().filterNotNull().map {
+                KaraokeText.ByteCue(it.start, it.end, it.byteStart, it.byteEnd)
+            })
+        })
+    }
+
+    val timedLines: List<LyricLine>
+        get() = layer?.line.orEmpty().mapIndexed { index, line ->
+            val karaoke = karaokeByLine[index] ?: return@mapIndexed line
+            LyricLine().apply {
+                start = minOf(line.start ?: karaoke.firstStartMs, karaoke.firstStartMs)
+                value = karaoke.value
+            }
+        }
 }
 
 /**
@@ -35,6 +54,7 @@ object LyricsPicker {
         else if (kind.equals(StructuredLyrics.KIND_PRONUNCIATION, ignoreCase = true)) score += 1
         if (layer.synced == true) score += 4
         if (matchesLanguage(layer.lang, language)) score += 2
+        if (layer.synced == true && !layer.cueLine.isNullOrEmpty()) score += 1
         return score
     }
 
@@ -53,9 +73,13 @@ object LyricsPicker {
     fun activeLine(lines: List<LyricLine>, positionMs: Long, offsetMs: Int = 0): Int {
         val clock = positionMs + offsetMs
         var active = -1
+        var latestStart = Int.MIN_VALUE
         for ((i, line) in lines.withIndex()) {
             val start = line.start ?: continue
-            if (start <= clock) active = i else break
+            if (start <= clock && start >= latestStart) {
+                active = i
+                latestStart = start
+            }
         }
         return active
     }
@@ -75,5 +99,5 @@ object LyricsPicker {
     }
 
     /** The position that lands on [line]: its own start less the offset. Null for a line with no start. */
-    fun seekPosition(line: LyricLine, offsetMs: Int = 0): Long? = line.start?.let { (it - offsetMs).toLong().coerceAtLeast(0) }
+    fun seekPosition(line: LyricLine, offsetMs: Int = 0): Long? = line.start?.let { (it.toLong() - offsetMs).coerceAtLeast(0) }
 }

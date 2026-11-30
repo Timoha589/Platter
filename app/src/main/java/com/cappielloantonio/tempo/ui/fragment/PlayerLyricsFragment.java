@@ -30,27 +30,29 @@ import androidx.annotation.OptIn;
 import androidx.annotation.RequiresApi;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
+import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.session.MediaBrowser;
 import androidx.media3.session.SessionToken;
 
 import com.cappielloantonio.tempo.R;
 import com.cappielloantonio.tempo.databinding.InnerFragmentPlayerLyricsBinding;
+import com.cappielloantonio.tempo.helper.view.LyricsCueText;
 import com.cappielloantonio.tempo.helper.view.LyricsIntroDotsView;
 import com.cappielloantonio.tempo.service.MediaService;
 import com.cappielloantonio.tempo.subsonic.models.Line;
-import com.cappielloantonio.tempo.subsonic.models.LyricsList;
 import com.cappielloantonio.tempo.subsonic.models.StructuredLyrics;
 import com.cappielloantonio.tempo.util.LyricsUtil;
 import com.cappielloantonio.tempo.util.MusicUtil;
-import com.cappielloantonio.tempo.util.OpenSubsonicExtensionsUtil;
 import com.cappielloantonio.tempo.util.SwipeGestureUtil;
 import com.cappielloantonio.tempo.viewmodel.PlayerBottomSheetViewModel;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.MoreExecutors;
+import com.platter.lyrics.KaraokeText;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 
 @OptIn(markerClass = UnstableApi.class)
@@ -89,6 +91,16 @@ public class PlayerLyricsFragment extends Fragment {
 
     private static final long SYNC_TICK = 250;
     private static final long MIN_TICK = 16;
+
+    private final Player.Listener lyricsClockListener = new Player.Listener() {
+        @Override
+        public void onEvents(@NonNull Player player, @NonNull Player.Events events) {
+            if (syncLyricsTicking && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY)) {
+                syncLyricsHandler.removeCallbacks(syncLyricsRunnable);
+                syncLyricsRunnable.run();
+            }
+        }
+    };
 
     /**
      * How long the words are left where the reader put them once they stop
@@ -143,9 +155,16 @@ public class PlayerLyricsFragment extends Fragment {
 
     /** What each line is doing right now, parallel to {@link #lineViews}. */
     private static class LineState {
+        final Integer start;
+        final LyricsCueText karaoke;
         float blur;
         ValueAnimator blurAnimator;
         ObjectAnimator move;
+
+        LineState(@Nullable Integer start, @Nullable LyricsCueText karaoke) {
+            this.start = start;
+            this.karaoke = karaoke;
+        }
     }
 
     private final List<LineState> lineStates = new ArrayList<>();
@@ -169,14 +188,8 @@ public class PlayerLyricsFragment extends Fragment {
     /** An intro shorter than this goes straight to the first line. */
     private static final int SHORTEST_INTRO = 3000;
 
-    /**
-     * The three pieces the panel is drawn from, each kept as its own observer
-     * delivers it.
-     */
     @Nullable
-    private String lyrics;
-    @Nullable
-    private LyricsList lyricsList;
+    private PlayerBottomSheetViewModel.LyricsContent lyricsContent;
     @Nullable
     private String description;
 
@@ -330,19 +343,17 @@ public class PlayerLyricsFragment extends Fragment {
     }
 
     private void seekToLine(int index) {
-        List<Line> lines = renderedLyrics.getLine();
+        if (index < 0 || index >= lineStates.size()) return;
 
-        if (lines == null || index < 0 || index >= lines.size()) return;
-
-        Line line = lines.get(index);
-        if (line == null || line.getStart() == null) return;
+        Integer start = lineStates.get(index).start;
+        if (start == null) return;
 
         /*
          * The clock the lines are matched against is the playback position plus
          * the file's offset, so the position that lands on this line is its own
          * start less that offset.
          */
-        mediaBrowser.seekTo(Math.max(0, line.getStart() - renderedLyrics.getOffset()));
+        mediaBrowser.seekTo(Math.max(0L, (long) start - renderedLyrics.getOffset()));
 
         // The reader has chosen where to be: the column follows the song again from there.
         syncLyricsHandler.removeCallbacks(endBrowsing);
@@ -367,7 +378,7 @@ public class PlayerLyricsFragment extends Fragment {
         if (syncLyricsTicking) return;
 
         syncLyricsTicking = true;
-        syncLyricsHandler.postDelayed(syncLyricsRunnable, SYNC_TICK);
+        syncLyricsHandler.post(syncLyricsRunnable);
         requestFullRefreshRate(true);
     }
 
@@ -436,13 +447,23 @@ public class PlayerLyricsFragment extends Fragment {
     }
 
     private void releaseBrowser() {
+        if (mediaBrowser != null) {
+            mediaBrowser.removeListener(lyricsClockListener);
+            mediaBrowser = null;
+        }
         MediaBrowser.releaseFuture(mediaBrowserListenableFuture);
     }
 
     private void bindMediaController() {
-        mediaBrowserListenableFuture.addListener(() -> {
+        ListenableFuture<MediaBrowser> future = mediaBrowserListenableFuture;
+        future.addListener(() -> {
+            if (!isResumed() || future != mediaBrowserListenableFuture) return;
             try {
-                mediaBrowser = mediaBrowserListenableFuture.get();
+                MediaBrowser browser = future.get();
+                if (mediaBrowser != browser) {
+                    mediaBrowser = browser;
+                    browser.addListener(lyricsClockListener);
+                }
                 updateSyncTicker();
             } catch (Exception e) {
                 e.printStackTrace();
@@ -450,32 +471,12 @@ public class PlayerLyricsFragment extends Fragment {
         }, MoreExecutors.directExecutor());
     }
 
-    /*
-     * Three separate observers feeding three fields, rather than a description
-     * observer added from inside the lyrics one. Nesting them registered a fresh
-     * description observer for every lyric that arrived, each holding on to the
-     * lyric it was created with, so a later description update redrew the panel
-     * from whichever stale copy happened to answer last - and the pile of them
-     * grew for as long as the player was open.
-     */
     private void initPanelContent() {
-        if (OpenSubsonicExtensionsUtil.isSongLyricsExtensionAvailable()) {
-            playerBottomSheetViewModel.getLiveLyricsList().observe(getViewLifecycleOwner(), value -> {
-                lyricsList = value;
-                lyrics = null;
-
-                resetScroll();
-                renderPanel();
-            });
-        } else {
-            playerBottomSheetViewModel.getLiveLyrics().observe(getViewLifecycleOwner(), value -> {
-                lyrics = value;
-                lyricsList = null;
-
-                resetScroll();
-                renderPanel();
-            });
-        }
+        playerBottomSheetViewModel.getLyricsContent().observe(getViewLifecycleOwner(), value -> {
+            lyricsContent = value;
+            resetScroll();
+            renderPanel();
+        });
 
         playerBottomSheetViewModel.getLiveDescription().observe(getViewLifecycleOwner(), value -> {
             description = value;
@@ -494,12 +495,26 @@ public class PlayerLyricsFragment extends Fragment {
     private void renderPanel() {
         if (bind == null) return;
 
-        if (lyrics != null && !lyrics.trim().equals("")) {
+        boolean loading = lyricsContent != null && lyricsContent.isLoading();
+        bind.playerLyricsSkeleton.setVisibility(loading ? View.VISIBLE : View.GONE);
+        bind.nowPlayingSongLyricsSrollView.setVisibility(loading ? View.GONE : View.VISIBLE);
+        if (loading) {
+            bind.playerLyricsSkeleton.setGravity(isLeftAligned() ? Gravity.START : Gravity.CENTER_HORIZONTAL);
+            showNothing();
+            bind.emptyDescriptionImageView.setVisibility(View.GONE);
+            bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
+            updateSyncTicker();
+            return;
+        }
+
+        String lyrics = lyricsContent != null ? lyricsContent.plain : null;
+        StructuredLyrics layer = LyricsUtil.pick(lyricsContent != null ? lyricsContent.structured : null);
+        if (lyrics != null && !lyrics.trim().isEmpty()) {
             showTextBlock(MusicUtil.getReadableLyrics(lyrics), Gravity.CENTER_HORIZONTAL);
             bind.emptyDescriptionImageView.setVisibility(View.GONE);
             bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
-        } else if (LyricsUtil.pick(lyricsList) != null) {
-            showSyncedLines(LyricsUtil.pick(lyricsList));
+        } else if (layer != null) {
+            showSyncedLines(layer);
             bind.emptyDescriptionImageView.setVisibility(View.GONE);
             bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
         } else if (description != null && !description.trim().equals("")) {
@@ -575,14 +590,24 @@ public class PlayerLyricsFragment extends Fragment {
         boolean leftAligned = isLeftAligned();
         float textSize = lineTextSize(leftAligned);
 
-        if (synced) addIntroDots(lyrics);
+        List<Line> lines = lyrics.getLine();
+        Map<Integer, KaraokeText> karaokeByLine = lyrics.karaokeByLine();
+        for (int index = 0; index < lines.size(); index++) {
+            Line line = lines.get(index);
+            KaraokeText karaoke = karaokeByLine.get(index);
+            if (line == null || (line.getValue() == null && karaoke == null)) continue;
 
-        int position = 0;
-        for (Line line : lyrics.getLine()) {
-            if (line == null || line.getValue() == null) continue;
-
-            TextView lineView = (TextView) inflater.inflate(R.layout.item_player_lyrics_line, bind.nowPlayingSongLyricsLines, false);
-            lineView.setText(line.getValue().trim());
+            LyricsCueText lineView = (LyricsCueText) inflater.inflate(R.layout.item_player_lyrics_line, bind.nowPlayingSongLyricsLines, false);
+            LyricsCueText cueText = null;
+            Integer start = line.getStart();
+            if (karaoke == null) {
+                lineView.setText(line.getValue().trim());
+            } else {
+                lineView.setKaraoke(karaoke);
+                cueText = lineView;
+                int firstCue = karaoke.getFirstStartMs();
+                start = start == null ? firstCue : Math.min(start, firstCue);
+            }
             lineView.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSize);
             lineView.setGravity(leftAligned ? Gravity.START : Gravity.CENTER_HORIZONTAL);
 
@@ -602,7 +627,7 @@ public class PlayerLyricsFragment extends Fragment {
              * A TextView reports that it renders overlapping content, so the
              * renderer fades one by drawing it into an offscreen buffer first
              * and compositing that. These lines are text on nothing - no
-             * background, no shadow, no spans - so the alpha can be applied
+             * background or shadow - so the alpha can be applied
              * straight to the draw operations, and the buffer, which was being
              * allocated per line per frame, goes away.
              */
@@ -611,14 +636,15 @@ public class PlayerLyricsFragment extends Fragment {
             bind.nowPlayingSongLyricsLines.addView(lineView);
             lineViews.add(lineView);
 
-            LineState state = new LineState();
+            LineState state = new LineState(start, cueText);
             lineStates.add(state);
 
             // Before the first line is sung every one of them is further from it than the last.
-            if (synced) setBlur(lineView, state, blurFor(position));
-            position++;
+            if (synced) setBlur(lineView, state, blurFor(lineStates.size() - 1));
         }
 
+        if (synced) addIntroDots();
+        if (synced) displaySyncedLyrics();
         centreColumn();
     }
 
@@ -627,13 +653,11 @@ public class PlayerLyricsFragment extends Fragment {
      * coming. The start is the earliest timed line rather than the first one
      * listed, in case a file lists them out of order.
      */
-    private void addIntroDots(StructuredLyrics lyrics) {
+    private void addIntroDots() {
         int firstStart = Integer.MAX_VALUE;
 
-        for (Line line : lyrics.getLine()) {
-            if (line != null && line.getValue() != null && line.getStart() != null) {
-                firstStart = Math.min(firstStart, line.getStart());
-            }
+        for (LineState line : lineStates) {
+            if (line.start != null) firstStart = Math.min(firstStart, line.start);
         }
 
         if (firstStart == Integer.MAX_VALUE || firstStart < SHORTEST_INTRO) return;
@@ -641,7 +665,7 @@ public class PlayerLyricsFragment extends Fragment {
         introEnd = firstStart;
         introDots = new LyricsIntroDotsView(requireContext());
         introDots.setLeftAligned(isLeftAligned());
-        bind.nowPlayingSongLyricsLines.addView(introDots, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bind.nowPlayingSongLyricsLines.addView(introDots, 0, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     /*
@@ -709,6 +733,10 @@ public class PlayerLyricsFragment extends Fragment {
     private void setActiveLine(int index) {
         if (index == activeLineIndex) return;
 
+        if (activeLineIndex >= 0) {
+            LyricsCueText previous = lineStates.get(activeLineIndex).karaoke;
+            if (previous != null) previous.update(null, MIN_TICK);
+        }
         activeLineIndex = index;
 
         applyLineStyles();
@@ -894,27 +922,35 @@ public class PlayerLyricsFragment extends Fragment {
 
         // The offset shifts every timing at once when a file's timings run
         // ahead of, or behind, the audio.
-        int timestamp = (int) (mediaBrowser.getCurrentPosition()) + lyrics.getOffset();
-        List<Line> lines = lyrics.getLine();
+        long timestamp = mediaBrowser.getCurrentPosition() + lyrics.getOffset();
 
         int active = -1;
-        long untilNext = SYNC_TICK;
+        int latestStart = Integer.MIN_VALUE;
+        long untilNext = Long.MAX_VALUE;
 
-        for (int index = 0; index < lines.size() && index < lineViews.size(); index++) {
-            Line line = lines.get(index);
-            if (line == null || line.getStart() == null) continue;
+        for (int index = 0; index < lineStates.size(); index++) {
+            Integer start = lineStates.get(index).start;
+            if (start == null) continue;
 
-            if (line.getStart() < timestamp) active = index;
-            else untilNext = Math.min(untilNext, line.getStart() - timestamp + 1);
+            if (start <= timestamp && start >= latestStart) {
+                active = index;
+                latestStart = start;
+            } else if (start > timestamp) {
+                untilNext = Math.min(untilNext, start - timestamp);
+            }
         }
 
         setActiveLine(active);
+        if (active >= 0) {
+            LyricsCueText karaoke = lineStates.get(active).karaoke;
+            if (karaoke != null) untilNext = Math.min(untilNext, karaoke.update(timestamp, MIN_TICK));
+        }
 
         if (introDots != null && active < 0) {
             introDots.setTimeLeft(introEnd - timestamp, mediaBrowser.isPlaying());
         }
 
-        return mediaBrowser.isPlaying() ? untilNext : SYNC_TICK;
+        return mediaBrowser.isPlaying() ? (long) Math.ceil(untilNext / (double) mediaBrowser.getPlaybackParameters().speed) : SYNC_TICK;
     }
 
 }

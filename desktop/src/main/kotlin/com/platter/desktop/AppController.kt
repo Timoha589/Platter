@@ -340,6 +340,8 @@ class AppController(
         }
     var playlists by mutableStateOf<List<Playlist>>(emptyList())
         private set
+    private var playlistsLoadedFor by mutableStateOf<SubsonicClient?>(null)
+    val playlistsInitiallyLoading: Boolean get() = client != null && playlistsLoadedFor !== client
 
     /** The listener's own playlists: the server also lists other people's public ones, which carry another owner. */
     val ownPlaylists: List<Playlist> get() = playlists.filter { !isOthers(it) }
@@ -849,6 +851,7 @@ class AppController(
         waveClient = null
         waveError = null
         playlists = emptyList()
+        playlistsLoadedFor = null
         likes.clear()
         ratings.clear()
         likedCache = null
@@ -866,7 +869,18 @@ class AppController(
     }
 
     suspend fun refreshPlaylists() {
-        playlists = runCatching { client?.playlists().orEmpty() }.getOrDefault(playlists)
+        val source = client ?: return
+        val result = try {
+            source.playlists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (client === source) {
+            if (result != null) playlists = result
+            playlistsLoadedFor = source
+        }
     }
 
     fun setVolume(volume: Int) {
@@ -2076,9 +2090,9 @@ class AppController(
     }
 
     /** What Deezer has for [query], marked against the library; null where there is no account or no site, and then the section is simply not there. */
-    suspend fun deezerSearch(query: String): DeezerHits? {
+    suspend fun deezerSearch(query: String, onSearchStarted: () -> Unit = {}): DeezerHits? {
         val library = client ?: return null
-        val found = deemix.search(query).value ?: return null
+        val found = deemix.search(query, onSearchStarted).value ?: return null
         if (client !== library) return null
         if (deemixUsage == null) refreshQuota()
         return DeezerHits.of(found)

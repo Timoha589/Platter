@@ -77,6 +77,7 @@ data class DeezerHit(
 class DeezerSearchViewModel(application: Application) : AndroidViewModel(application) {
     private val artists = MutableLiveData<List<DeezerHit>>(emptyList())
     private val rows = MutableLiveData<List<DeezerHit>>(emptyList())
+    private val pending = MutableLiveData(false)
     private val states = MutableLiveData<Map<String, DeezerHit.State>>(emptyMap())
     private val usage = MutableLiveData<DeemixUsage?>(null)
 
@@ -90,6 +91,8 @@ class DeezerSearchViewModel(application: Application) : AndroidViewModel(applica
     /** Tracks, then albums. */
     fun getRows(): LiveData<List<DeezerHit>> = rows
 
+    fun getPending(): LiveData<Boolean> = pending
+
     fun getStates(): LiveData<Map<String, DeezerHit.State>> = states
 
     fun getUsage(): LiveData<DeemixUsage?> = usage
@@ -99,15 +102,18 @@ class DeezerSearchViewModel(application: Application) : AndroidViewModel(applica
      * until this one's arrive, the same way the library's sections do.
      */
     fun search(query: String) {
-        if (query == this.query && !(artists.value.isNullOrEmpty() && rows.value.isNullOrEmpty())) return
+        if (query == this.query && (searchRequest != null || !artists.value.isNullOrEmpty() || !rows.value.isNullOrEmpty())) return
         this.query = query
 
         searchRequest?.cancel()
-        searchRequest = DeemixClient.search(query) { result ->
+        pending.value = false
+        searchRequest = DeemixClient.search(query, onStarted = { pending.value = true }) { result ->
+            searchRequest = null
             // No account, no service: the section simply is not there.
             val found = result.value?.let { toHits(it) } ?: emptyList()
             artists.value = found.filter { it.kind == DeezerHit.Kind.ARTIST }
             rows.value = found.filter { it.kind != DeezerHit.Kind.ARTIST }
+            pending.value = false
         }
 
         if (usage.value == null) refreshUsage()
@@ -116,6 +122,8 @@ class DeezerSearchViewModel(application: Application) : AndroidViewModel(applica
     fun clear() {
         query = ""
         searchRequest?.cancel()
+        searchRequest = null
+        pending.value = false
         artists.value = emptyList()
         rows.value = emptyList()
     }

@@ -1,6 +1,7 @@
 package com.cappielloantonio.tempo.subsonic.models
 
 import androidx.annotation.Keep
+import com.platter.lyrics.KaraokeText
 
 @Keep
 class StructuredLyrics {
@@ -21,6 +22,15 @@ class StructuredLyrics {
     var kind: String? = null
     var agents: List<LyricsAgent>? = null
     var cueLine: List<LyricsCueLine>? = null
+
+    fun karaokeByLine(): Map<Int, KaraokeText> {
+        if (!synced) return emptyMap()
+        return KaraokeText.byLine(cueLine.orEmpty().filterNotNull().map { line ->
+            KaraokeText.ByteLine(line.index, line.value, line.end, line.cue.orEmpty().filterNotNull().map {
+                KaraokeText.ByteCue(it.start, it.end, it.byteStart, it.byteEnd)
+            })
+        })
+    }
 
     companion object {
         const val KIND_MAIN = "main"

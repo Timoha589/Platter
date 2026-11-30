@@ -269,9 +269,12 @@ object DeemixClient {
      * Searches Deezer and resolves the tracks the signed-in library can play.
      */
     @JvmStatic
-    fun search(query: String, callback: DeemixCallback<DeezerResults>): DeemixRequest =
+    fun search(query: String, onStarted: () -> Unit, callback: DeemixCallback<DeezerResults>): DeemixRequest =
             run(callback) { request ->
-                val found = authorized(request, SEARCH_TIMEOUT_S) { search(it, query) }
+                val found = authorized(request, SEARCH_TIMEOUT_S) { token ->
+                    main.post { if (!request.isCancelled) onStarted() }
+                    search(token, query)
+                }
                 if (!found.isOk) return@run DeemixResult.failed(found.failure!!, found.message)
 
                 val search = found.value!!

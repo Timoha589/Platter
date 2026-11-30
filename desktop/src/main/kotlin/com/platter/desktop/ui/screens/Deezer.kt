@@ -52,6 +52,7 @@ import com.platter.desktop.deemix.DeezerHit
 import com.platter.desktop.deemix.DeezerHits
 import com.platter.desktop.deemix.DeezerPage
 import com.platter.desktop.ui.Chip
+import com.platter.desktop.ui.DetailSkeleton
 import com.platter.desktop.ui.LoadView
 import com.platter.desktop.ui.PlatterColors
 import com.platter.desktop.ui.TRACK_TITLE
@@ -60,6 +61,9 @@ import com.platter.desktop.ui.PlatterSpacing
 import com.platter.desktop.ui.PrimaryPill
 import com.platter.desktop.ui.Rail
 import com.platter.desktop.ui.SectionHeader
+import com.platter.desktop.ui.SkeletonBlock
+import com.platter.desktop.ui.SkeletonGrid
+import com.platter.desktop.ui.SkeletonTracks
 import com.platter.desktop.ui.hoverFill
 import com.platter.desktop.ui.rememberLoader
 import java.io.IOException
@@ -201,7 +205,21 @@ fun DeezerScreen(app: AppController, kind: DeezerHit.Kind, id: Long) {
     val loader = rememberLoader(Triple(client, kind, id)) { app.deezerPage(kind, id) ?: throw IOException(t("Could not open this page")) }
     var allTracks by remember(kind, id) { mutableStateOf(false) }
 
-    LoadView(loader) { page: DeezerPage ->
+    LoadView(loader, loading = {
+        val isArtist = kind == DeezerHit.Kind.ARTIST
+        DetailSkeleton(
+            coverSize = 200.dp,
+            coverShape = if (isArtist) CircleShape else PlatterShapes.Card,
+            actions = { SkeletonBlock(Modifier.size(156.dp, 36.dp), PlatterShapes.Pill) },
+        ) {
+            if (isArtist) SectionHeader(t("Popular tracks"), Modifier.padding(horizontal = PlatterSpacing.Gutter))
+            SkeletonTracks(numbered = false)
+            if (isArtist) {
+                SectionHeader(t("Releases"), Modifier.padding(horizontal = PlatterSpacing.Gutter))
+                SkeletonGrid(rows = 1)
+            }
+        }
+    }) { page: DeezerPage ->
         val own = DeezerHit(kind, id, page.title, "", "", page.image, null)
         val state = app.deezerStates[own.key] ?: DeezerHit.State.IDLE
         LazyVerticalGrid(

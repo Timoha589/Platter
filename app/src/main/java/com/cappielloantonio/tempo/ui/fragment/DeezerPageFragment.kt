@@ -21,6 +21,7 @@ import com.cappielloantonio.tempo.ui.activity.MainActivity
 import com.cappielloantonio.tempo.ui.adapter.DeezerPageActionsAdapter
 import com.cappielloantonio.tempo.ui.adapter.DeezerResultAdapter
 import com.cappielloantonio.tempo.ui.adapter.DeezerSectionHeaderAdapter
+import com.cappielloantonio.tempo.ui.adapter.SkeletonAdapter
 import com.cappielloantonio.tempo.ui.dialog.DeezerDownloadDialog
 import com.cappielloantonio.tempo.viewmodel.DeezerHit
 import com.cappielloantonio.tempo.viewmodel.DeezerPageViewModel
@@ -54,6 +55,8 @@ class DeezerPageFragment : Fragment() {
     private lateinit var tracks: DeezerResultAdapter
     private lateinit var albumsHeader: DeezerSectionHeaderAdapter
     private lateinit var albums: DeezerResultAdapter
+    private lateinit var trackSkeleton: SkeletonAdapter
+    private var albumSkeleton: SkeletonAdapter? = null
 
     private var previewPlayer: DeezerPreviewPlayer? = null
 
@@ -166,7 +169,10 @@ class DeezerPageFragment : Fragment() {
                 onOpen = { open(it) })
 
         bind.deezerPageList.layoutManager = LinearLayoutManager(requireContext())
-        bind.deezerPageList.adapter = ConcatAdapter(actions, tracksHeader, tracks, albumsHeader, albums)
+        trackSkeleton = SkeletonAdapter(R.layout.skeleton_item_row, FOLDED_TRACKS)
+        albumSkeleton = if (kind == DeezerHit.Kind.ARTIST) SkeletonAdapter(R.layout.skeleton_item_row, 3) else null
+        bind.deezerPageList.adapter = ConcatAdapter(
+                listOfNotNull(actions, tracksHeader, trackSkeleton, tracks, albumsHeader, albumSkeleton, albums))
     }
 
     private fun playTrack(hit: DeezerHit) {
@@ -182,29 +188,9 @@ class DeezerPageFragment : Fragment() {
     }
 
     private fun observe() {
-        pageViewModel.getPage().observe(viewLifecycleOwner) { page ->
-            val bind = bind ?: return@observe
-
-            bind.deezerPageLoader.visibility = if (page == null && pageViewModel.getFailed().value != true) View.VISIBLE else View.GONE
-            if (page == null) return@observe
-
-            self = self.copy(title = page.title.ifEmpty { self.title })
-            showHeader(self.title, page.image ?: self.image, page.caption)
-
-            actions.show(true)
-            showTracks(page)
-
-            albumsHeader.show(page.albums.isNotEmpty())
-            albums.setHits(page.albums)
-        }
-
-        pageViewModel.getFailed().observe(viewLifecycleOwner) { failed ->
-            val bind = bind ?: return@observe
-
-            bind.deezerPageError.visibility = if (failed) View.VISIBLE else View.GONE
-            if (failed) bind.deezerPageLoader.visibility = View.GONE
-            bind.deezerPageError.setOnClickListener { pageViewModel.retry(kind, id) }
-        }
+        bind?.deezerPageError?.setOnClickListener { pageViewModel.retry(kind, id) }
+        pageViewModel.getPage().observe(viewLifecycleOwner) { renderPage() }
+        pageViewModel.getFailed().observe(viewLifecycleOwner) { renderPage() }
 
         downloads.getStates().observe(viewLifecycleOwner) { states ->
             actions.setState(states[self.key] ?: DeezerHit.State.IDLE)
@@ -215,6 +201,32 @@ class DeezerPageFragment : Fragment() {
         downloads.getUsage().observe(viewLifecycleOwner) { usage ->
             actions.setQuota(DeemixQuota.describe(requireContext(), usage))
         }
+    }
+
+    private fun renderPage() {
+        val bind = bind ?: return
+        val page = pageViewModel.getPage().value
+        val failed = pageViewModel.getFailed().value == true
+
+        bind.deezerPageError.visibility = if (failed) View.VISIBLE else View.GONE
+        if (page == null && !failed) {
+            tracksHeader.show(true)
+            albumsHeader.show(albumSkeleton != null)
+            trackSkeleton.show()
+            albumSkeleton?.show()
+        } else {
+            trackSkeleton.hide()
+            albumSkeleton?.hide()
+            tracksHeader.show(page?.tracks?.isNotEmpty() == true)
+            albumsHeader.show(page?.albums?.isNotEmpty() == true)
+        }
+        if (page == null) return
+
+        self = self.copy(title = page.title.ifEmpty { self.title })
+        showHeader(self.title, page.image ?: self.image, page.caption)
+        actions.show(true)
+        showTracks(page)
+        albums.setHits(page.albums)
     }
 
     /*

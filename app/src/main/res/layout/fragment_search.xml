@@ -397,6 +397,24 @@
                         android:paddingEnd="@dimen/content_gutter"
                         android:visibility="gone" />
 
+                    <com.cappielloantonio.tempo.helper.view.SkeletonView
+                        android:id="@+id/search_deezer_artist_skeleton"
+                        style="@style/Widget.Platter.Skeleton.Rail"
+                        android:layout_marginTop="@dimen/section_header_bottom"
+                        android:paddingBottom="@dimen/spacing_8"
+                        android:visibility="gone"
+                        app:skeletonCount="3"
+                        app:skeletonItem="@layout/skeleton_item_rail_circle" />
+
+                    <com.cappielloantonio.tempo.helper.view.SkeletonView
+                        android:id="@+id/search_deezer_rows_skeleton"
+                        style="@style/Widget.Platter.Skeleton.List"
+                        android:layout_marginTop="@dimen/spacing_8"
+                        android:paddingBottom="@dimen/spacing_8"
+                        android:visibility="gone"
+                        app:skeletonCount="3"
+                        app:skeletonItem="@layout/skeleton_item_row" />
+
                     <!--  Artists: the same rail as the library's artists above  -->
                     <com.cappielloantonio.tempo.helper.recyclerview.ContentRecyclerView
                         android:id="@+id/search_deezer_artist_recycler_view"

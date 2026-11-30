@@ -110,6 +110,22 @@ class LyricsTest {
         assertTrue(lyrics.isSynced)
         assertEquals("Line 1 of the song", lyrics.lines.first())
         assertEquals(8, lyrics.lines.size)
+        assertNull(fake.requestsTo("getLyricsBySongId").single().queryParameter("enhanced"))
+    }
+
+    @Test
+    fun `enhanced lyrics follow the UTF-8 ranges and millisecond timings of each cue`() = FakeSubsonic(karaokeLyrics = true).use { fake ->
+        val lyrics = runBlocking { client(fake).lyrics(song("s2-1")) }
+        assertEquals("true", fake.requestsTo("getLyricsBySongId").single().queryParameter("enhanced"))
+        val row = lyrics.karaokeByLine.getValue(0)
+        assertEquals(listOf("я", "😀", "я"), row.cues.map { row.value.substring(it.from, it.until) })
+        assertEquals(listOf(0, 2, 5), row.cues.map { it.from })
+        assertEquals(100, lyrics.timedLines.first().start)
+        assertEquals(50L, LyricsPicker.seekPosition(lyrics.timedLines.first(), 50))
+        assertEquals(listOf(0.5f, 0f, 0f), row.cues.map { it.fillAt(250) })
+        assertEquals(listOf(1f, 1f, 0.5f), row.cues.map { it.fillAt(630) })
+        assertEquals(listOf(0f, 0f, 0f), row.cues.map { it.fillAt(99) })
+        assertNull(lyrics.karaokeByLine[1])
     }
 
     @Test

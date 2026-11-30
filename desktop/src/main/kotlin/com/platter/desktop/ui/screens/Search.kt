@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -29,8 +28,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,11 +40,13 @@ import androidx.compose.ui.unit.dp
 import com.platter.desktop.AppController
 import com.platter.desktop.Screen
 import com.platter.desktop.api.Song
+import com.platter.desktop.api.SubsonicClient
 import com.platter.desktop.deemix.DeezerHits
 import com.platter.desktop.search.RankedResults
 import com.platter.search.TrackSearch
 import com.platter.desktop.ui.AlbumCard
 import com.platter.desktop.ui.ArtistCard
+import com.platter.desktop.ui.CardSkeleton
 import com.platter.desktop.ui.Chip
 import com.platter.desktop.ui.Cover
 import com.platter.desktop.ui.LoadView
@@ -56,7 +57,13 @@ import com.platter.desktop.ui.PlatterShapes
 import com.platter.desktop.ui.PlatterSpacing
 import com.platter.desktop.ui.Rail
 import com.platter.desktop.ui.SectionHeader
+import com.platter.desktop.ui.SkeletonBlock
+import com.platter.desktop.ui.SkeletonGroup
+import com.platter.desktop.ui.SkeletonLine
+import com.platter.desktop.ui.SkeletonRail
+import com.platter.desktop.ui.SkeletonTracks
 import com.platter.desktop.ui.TrackRow
+import com.platter.desktop.ui.TrackSectionSkeleton
 import com.platter.desktop.ui.rememberLoader
 import com.platter.desktop.wave.WaveLyrics
 import kotlinx.coroutines.delay
@@ -84,6 +91,11 @@ fun SearchScreen(app: AppController) {
         Recent(app)
         return
     }
+    key(client, query) { SearchResults(app, client, query) }
+}
+
+@Composable
+private fun SearchResults(app: AppController, client: SubsonicClient, query: String) {
     val singleCharacter = remember(query) { TrackSearch(query).isSingleCharacter }
 
     val searchKey = Triple(client, query, app.trackIndexRevision)
@@ -92,21 +104,24 @@ fun SearchScreen(app: AppController) {
     val visible = cached?.let { if (loader.state is Load.Ready) loader else Loader(Load.Ready(it), loader.retry) } ?: loader
     val player by app.player.state.collectAsState()
 
-    // The library's own lyrics, searched by the wave service: a line of a song finds the song. Alongside, never in the way.
-    var lyricHits by remember { mutableStateOf<WaveLyrics?>(null) }
-    LaunchedEffect(client to query) {
-        lyricHits = null
-        if (!singleCharacter && app.waveAvailable) lyricHits = app.searchLyrics(query)
-    }
+    val lyrics: Load<WaveLyrics?> = if (!singleCharacter && app.waveAvailable) {
+        rememberLoader(query) { app.searchLyrics(query) }.state
+    } else Load.Ready(null)
+    val lyricHits = (lyrics as? Load.Ready)?.value
     val lyricMatches = lyricHits?.results.orEmpty().filter { it.song?.id != null }
 
-    val deezer by produceState<DeezerHits?>(null, client to query) {
-        value = null
-        if (!singleCharacter) value = app.deezerSearch(query)
-    }
+    var deezerStarted by remember { mutableStateOf(false) }
+    val external: Load<DeezerHits?> = if (!singleCharacter) {
+        rememberLoader(query) { app.deezerSearch(query) { deezerStarted = true } }.state
+    } else Load.Ready(null)
+    val deezer = (external as? Load.Ready)?.value
+    val deezerLoading = external is Load.Loading &&
+        (deezerStarted || app.deemixUsage != null || !app.deemixUrl.isNullOrBlank())
 
-    LoadView(visible) { result ->
-        if (result.isEmpty && lyricMatches.isEmpty() && deezer?.isEmpty != false) {
+    LoadView(visible, loading = { SearchSkeleton() }) { result ->
+        if (result.isEmpty && lyricMatches.isEmpty() && deezer?.isEmpty != false &&
+            lyrics !is Load.Loading && !deezerLoading && lyricHits?.indexing != true
+        ) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(t("No results found for “%s”", query), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
@@ -118,7 +133,9 @@ fun SearchScreen(app: AppController) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberPageScrollState("results")).padding(bottom = PlatterSpacing.Section)) {
             TopAndSongs(app, result, currentId, query)
 
-            if (lyricMatches.isNotEmpty()) {
+            if (lyrics is Load.Loading) {
+                TrackSectionSkeleton(t("In lyrics"), 3)
+            } else if (lyricMatches.isNotEmpty()) {
                 SectionHeader(t("In lyrics"), Modifier.padding(horizontal = PlatterSpacing.Gutter))
                 Column(Modifier.padding(horizontal = PlatterSpacing.Bleed)) {
                     val songsFound = lyricMatches.mapNotNull { it.song }
@@ -143,8 +160,50 @@ fun SearchScreen(app: AppController) {
             }
             Rail(t("Artists"), result.artists) { ArtistCard(app, it) }
             Rail(t("Albums"), result.albums) { AlbumCard(app, it) }
-            // Past the library: what Deezer has, through Deemix plus. With no account or no site the section is just not there.
-            deezer?.takeIf { !it.isEmpty }?.let { DeezerSection(app, it) }
+            if (deezerLoading) DeezerSearchSkeleton()
+            else deezer?.takeIf { !it.isEmpty }?.let { DeezerSection(app, it) }
+        }
+    }
+}
+
+@Composable
+private fun SearchSkeleton() {
+    SkeletonGroup(Modifier.fillMaxWidth().padding(horizontal = PlatterSpacing.Gutter)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(PlatterSpacing.Bleed)) {
+            TopResultSkeleton(Modifier.width(360.dp))
+            Column(Modifier.weight(1f).padding(horizontal = PlatterSpacing.Bleed)) {
+                SectionHeader(t("Songs"))
+                SkeletonTracks(SONGS_AT_FIRST, modifier = Modifier, numbered = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopResultSkeleton(modifier: Modifier) {
+    Column(modifier) {
+        SectionHeader(t("Top result"))
+        Column(Modifier.fillMaxWidth().background(PlatterColors.Graphite, PlatterShapes.Card).padding(20.dp)) {
+            SkeletonBlock(Modifier.size(92.dp))
+            Spacer(Modifier.height(20.dp))
+            SkeletonLine(Modifier.fillMaxWidth(0.65f), 20.dp)
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.height(24.dp), contentAlignment = Alignment.CenterStart) {
+                SkeletonLine(Modifier.fillMaxWidth(0.36f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeezerSearchSkeleton() {
+    Column {
+        SectionHeader(t("Get from Deezer"), Modifier.padding(horizontal = PlatterSpacing.Gutter))
+        SkeletonGroup {
+            Column {
+                SkeletonRail { CardSkeleton(CircleShape) }
+                SkeletonTracks(3, numbered = false)
+            }
         }
     }
 }

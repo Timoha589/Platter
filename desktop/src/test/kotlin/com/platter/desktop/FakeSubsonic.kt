@@ -21,7 +21,7 @@ import kotlin.math.sin
  * "a0" has four-second songs so playback and scrobbling can be watched in
  * real time; the others carry realistic lengths for screenshots.
  */
-class FakeSubsonic : AutoCloseable {
+class FakeSubsonic(private val karaokeLyrics: Boolean = false) : AutoCloseable {
     val server = MockWebServer()
     val requests = CopyOnWriteArrayList<HttpUrl>()
     /* By IP: MockWebServer names itself after the machine (Docker maps "localhost" to a *.docker.internal name), and the wave sends the password only to addresses it can tell are private. */
@@ -57,7 +57,7 @@ class FakeSubsonic : AutoCloseable {
                 if (url.pathSegments.firstOrNull() == "radio") return MockResponse().setHeader("Content-Type", "audio/wav").setBody(Buffer().write(wav(seconds = 30)))
                 // Real servers answer both /rest/ping and /rest/ping.view.
                 return when (url.pathSegments.lastOrNull()?.removeSuffix(".view")) {
-                    "getLyricsBySongId" -> ok(""""lyricsList":{"structuredLyrics":${lyricsFor(url.queryParameter("id").orEmpty())}}""")
+                    "getLyricsBySongId" -> ok(""""lyricsList":{"structuredLyrics":${lyricsFor(url.queryParameter("id").orEmpty(), url.queryParameter("enhanced") == "true")}}""")
                     "setRating" -> ok("")
                     "getLyrics" -> ok(""""lyrics":{"value":"${if (url.queryParameter("artist") == "Fleetwood Mac") "First plain line\\nSecond plain line" else ""}"}""")
                     "ping" -> ok("")
@@ -95,7 +95,11 @@ class FakeSubsonic : AutoCloseable {
                     "scrobble" -> if (scrobblesFail) MockResponse().setResponseCode(503) else ok("")
                     "star" -> { url.queryParameter("id")?.let { starredSongs += it }; ok("") }
                     "unstar" -> { url.queryParameter("id")?.let { starredSongs -= it }; ok("") }
-                    "getOpenSubsonicExtensions" -> ok(""""openSubsonicExtensions":[${extensions.joinToString(",") { """{"name":"$it","versions":[1]}""" }}]""")
+                    "getOpenSubsonicExtensions" -> {
+                        val supported = extensions.map { """{"name":"$it","versions":[1]}""" }.toMutableList()
+                        if (karaokeLyrics) supported += """{"name":"songLyrics","versions":[1,2]}"""
+                        ok(""""openSubsonicExtensions":[${supported.joinToString(",")}]""")
+                    }
                     "getPlayQueue" -> ok(""""playQueue":${savedQueueJson(byIndex = false)}""")
                     "getPlayQueueByIndex" -> ok(""""playQueueByIndex":${savedQueueJson(byIndex = true)}""")
                     "savePlayQueue", "savePlayQueueByIndex" -> {
@@ -506,8 +510,17 @@ class FakeSubsonic : AutoCloseable {
     fun requestsTo(endpoint: String): List<HttpUrl> = requests.filter { it.pathSegments.lastOrNull() == endpoint }
 
     /** Songs of album a2 carry a timed main layer and a translation; a3's come as plain text; the rest have none. */
-    private fun lyricsFor(songId: String): String {
+    private fun lyricsFor(songId: String, enhanced: Boolean): String {
         if (!songId.startsWith("s2-")) return "[]"
+        if (karaokeLyrics && enhanced) return """
+            [{"kind":"main","lang":"und","synced":true,"offset":50,
+              "line":[{"start":300,"value":"я 😀 я"},{"start":1500,"value":"Second line"}],
+              "cueLine":[{"index":0,"value":"я 😀 я","cue":[
+                {"start":100,"end":400,"byteStart":0,"byteEnd":1,"value":"я"},
+                {"start":400,"end":520,"byteStart":3,"byteEnd":6,"value":"😀"},
+                {"start":600,"end":660,"byteStart":8,"byteEnd":9,"value":"я"}
+              ]}]}]
+        """.trimIndent()
         // The second song waits nine seconds before the first word, so the panel's dots can be seen.
         val lead = if (songId == "s2-2") 9000 else 0
         val main = (0 until 8).joinToString(",") { """{"start":${lead + it * 1500},"value":"Line ${it + 1} of the song"}""" }

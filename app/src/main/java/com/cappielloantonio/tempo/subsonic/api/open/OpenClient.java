@@ -5,6 +5,7 @@ import android.util.Log;
 import com.cappielloantonio.tempo.subsonic.RetrofitClient;
 import com.cappielloantonio.tempo.subsonic.Subsonic;
 import com.cappielloantonio.tempo.subsonic.base.ApiResponse;
+import com.cappielloantonio.tempo.util.OpenSubsonicExtensionsUtil;
 
 import retrofit2.Call;
 
@@ -21,6 +22,7 @@ public class OpenClient {
 
     public Call<ApiResponse> getLyricsBySongId(String id) {
         Log.d(TAG, "getLyricsBySongId()");
-        return openService.getLyricsBySongId(subsonic.getParams(), id);
+        Boolean enhanced = OpenSubsonicExtensionsUtil.isSongLyricsV2ExtensionAvailable() ? true : null;
+        return openService.getLyricsBySongId(subsonic.getParams(), id, enhanced);
     }
 }

@@ -58,7 +58,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -140,19 +139,22 @@ fun <T> rememberLoader(key: Any?, block: suspend () -> T): Loader<T> {
 }
 
 @Composable
-fun <T> LoadView(loader: Loader<T>, modifier: Modifier = Modifier.fillMaxSize(), content: @Composable (T) -> Unit) {
+fun <T> LoadView(loader: Loader<T>, loading: @Composable () -> Unit, content: @Composable (T) -> Unit) {
     when (val s = loader.state) {
-        Load.Loading -> Box(modifier, contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = PlatterColors.Green, modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
-        }
-        is Load.Failed -> Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(t("Could not load this"), style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(4.dp))
-            Text(s.message, style = MaterialTheme.typography.bodySmall, color = PlatterColors.Mist, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(16.dp))
-            OutlinedPill(t("Try again"), onClick = loader.retry)
-        }
+        Load.Loading -> loading()
+        is Load.Failed -> LoadError(s, loader.retry)
         is Load.Ready -> content(s.value)
+    }
+}
+
+@Composable
+internal fun LoadError(error: Load.Failed, retry: () -> Unit, modifier: Modifier = Modifier.fillMaxSize()) {
+    Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(t("Could not load this"), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(4.dp))
+        Text(error.message, style = MaterialTheme.typography.bodySmall, color = PlatterColors.Mist, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(16.dp))
+        OutlinedPill(t("Try again"), onClick = retry)
     }
 }
 

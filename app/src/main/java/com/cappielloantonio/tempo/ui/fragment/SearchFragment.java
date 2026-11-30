@@ -314,6 +314,10 @@ public class SearchFragment extends Fragment implements ClickCallback {
             showDeezer();
         });
 
+        deezerViewModel.getPending().observe(getViewLifecycleOwner(), pending -> {
+            if (bind != null) showDeezer();
+        });
+
         deezerViewModel.getStates().observe(getViewLifecycleOwner(), states -> {
             if (bind == null) return;
 
@@ -621,7 +625,11 @@ public class SearchFragment extends Fragment implements ClickCallback {
 
         boolean found = deezerArtistAdapter.getItemCount() > 0 || deezerAdapter.getItemCount() > 0;
 
-        bind.searchDeezerSector.setVisibility(answered && found ? View.VISIBLE : View.GONE);
+        boolean loading = answered && !found && Boolean.TRUE.equals(deezerViewModel.getPending().getValue());
+        bind.searchDeezerArtistSkeleton.setVisibility(loading ? View.VISIBLE : View.GONE);
+        bind.searchDeezerRowsSkeleton.setVisibility(loading ? View.VISIBLE : View.GONE);
+        bind.searchDeezerRecyclerView.setVisibility(loading ? View.GONE : View.VISIBLE);
+        bind.searchDeezerSector.setVisibility(answered && (found || loading) ? View.VISIBLE : View.GONE);
     }
 
     private void playDeezerTrack(DeezerHit hit) {

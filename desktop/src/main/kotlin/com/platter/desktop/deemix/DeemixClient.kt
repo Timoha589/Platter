@@ -223,8 +223,11 @@ class DeemixClient(
     suspend fun usage(): DeemixResult<DeemixUsage> = authorized(SEARCH_TIMEOUT_S) { usage(it) }
 
     /** Searches Deezer and resolves the tracks the signed-in library can play. */
-    suspend fun search(query: String): DeemixResult<DeezerResults> {
-        val found = authorized(SEARCH_TIMEOUT_S) { search(it, query) }
+    suspend fun search(query: String, onSearchStarted: () -> Unit = {}): DeemixResult<DeezerResults> {
+        val found = authorized(SEARCH_TIMEOUT_S) {
+            onSearchStarted()
+            search(it, query)
+        }
         val search = found.value ?: return found as DeemixResult.Failed
         return DeemixResult.Ok(DeezerResults(search, libraryTracks(search.tracks.orEmpty())))
     }

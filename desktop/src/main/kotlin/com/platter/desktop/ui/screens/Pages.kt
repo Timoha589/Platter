@@ -50,6 +50,8 @@ import com.platter.desktop.ui.AlbumCard
 import com.platter.desktop.ui.ArtistCard
 import com.platter.desktop.ui.Chip
 import com.platter.desktop.ui.Cover
+import com.platter.desktop.ui.CardSkeleton
+import com.platter.desktop.ui.DetailSkeleton
 import com.platter.desktop.ui.Heart
 import com.platter.desktop.ui.Load
 import com.platter.desktop.ui.LoadView
@@ -61,11 +63,15 @@ import com.platter.desktop.ui.PlayCircle
 import com.platter.desktop.ui.PlaylistSlot
 import com.platter.desktop.ui.Rail
 import com.platter.desktop.ui.SectionHeader
+import com.platter.desktop.ui.SkeletonGrid
+import com.platter.desktop.ui.SkeletonGroup
+import com.platter.desktop.ui.SkeletonLine
+import com.platter.desktop.ui.SkeletonRail
+import com.platter.desktop.ui.SkeletonTracks
 import com.platter.desktop.ui.TrackRow
+import com.platter.desktop.ui.TrackSectionSkeleton
 import com.platter.desktop.ui.formatTotal
 import com.platter.desktop.ui.rememberLoader
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import java.awt.Desktop
 import java.net.URI
 
@@ -120,7 +126,7 @@ fun AlbumPage(app: AppController, id: String) {
     val loader = rememberLoader(client to id) { client.album(id) }
     val player by app.player.state.collectAsState()
 
-    LoadView(loader) { album ->
+    LoadView(loader, loading = { DetailSkeleton(200.dp) { SkeletonTracks(coverSize = null) } }) { album ->
         val songs = album.songs.orEmpty()
         LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState()) {
             item {
@@ -165,29 +171,22 @@ fun AlbumPage(app: AppController, id: String) {
     }
 }
 
-/** What the artist page needs from the server beyond the artist: the best-known songs, and the agent's notes. */
-private class ArtistExtras(val top: List<Song>, val bio: String?, val lastFm: String?, val similar: List<com.platter.desktop.api.Artist>)
-
 @Composable
 fun ArtistPage(app: AppController, id: String) {
     val client = app.client ?: return
     val loader = rememberLoader(client to id) { client.artist(id) }
     val player by app.player.state.collectAsState()
 
-    LoadView(loader) { artist ->
+    LoadView(loader, loading = { DetailSkeleton(192.dp, CircleShape) { SkeletonGrid() } }) { artist ->
         // Albums newest first; the rest of the page arrives on its own, and a server without agents just has less.
         val albums = artist.albums.orEmpty().sortedByDescending { it.year ?: 0 }
-        val extras = rememberLoader(client to id) {
-            coroutineScope {
-                val top = async { runCatching { client.topSongs(artist.name.orEmpty(), 10) }.getOrDefault(emptyList()) }
-                val info = async { runCatching { client.artistInfo(id) }.getOrNull() }
-                val infoValue = info.await()
-                ArtistExtras(top.await(), cleanBiography(infoValue?.biography), infoValue?.lastFmUrl, infoValue?.similarArtists.orEmpty())
-            }
-        }.state.let { (it as? Load.Ready)?.value }
+        val topSongs = rememberLoader(client to id) { client.topSongs(artist.name.orEmpty(), 10) }.state
+        val artistInfo = rememberLoader(client to id) { client.artistInfo(id) }.state
+        val info = (artistInfo as? Load.Ready)?.value
+        val bio = remember(info?.biography) { cleanBiography(info?.biography) }
         // Songs made with others: the server files them under a joint artist of their own, so the albums miss them.
         val collaborations = rememberLoader(client to "collaborations:$id") { app.collaborations(artist.name.orEmpty()) }
-            .state.let { (it as? Load.Ready)?.value }.orEmpty()
+            .state
         var showAllTop by remember(id) { mutableStateOf(false) }
         var showAllCollaborations by remember(id) { mutableStateOf(false) }
         var bioOpen by remember(id) { mutableStateOf(false) }
@@ -218,8 +217,10 @@ fun ArtistPage(app: AppController, id: String) {
                 }
             }
 
-            val top = extras?.top.orEmpty()
-            if (top.isNotEmpty()) {
+            val top = (topSongs as? Load.Ready)?.value.orEmpty()
+            if (topSongs is Load.Loading) {
+                item(span = { GridItemSpan(maxLineSpan) }) { TrackSectionSkeleton(t("Popular"), TOP_AT_FIRST) }
+            } else if (top.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(horizontal = 12.dp)) {
                         SectionHeader(t("Popular"), Modifier.padding(horizontal = PlatterSpacing.Bleed))
@@ -237,14 +238,26 @@ fun ArtistPage(app: AppController, id: String) {
             item(span = { GridItemSpan(maxLineSpan) }) { SectionHeader(t("Albums"), Modifier.padding(horizontal = PlatterSpacing.Gutter)) }
             cards(albums) { AlbumCard(app, it) }
 
-            collaborationItems(app, collaborations, player.current?.id, showAllCollaborations) { showAllCollaborations = !showAllCollaborations }
+            if (collaborations is Load.Loading) {
+                item(span = { GridItemSpan(maxLineSpan) }) { TrackSectionSkeleton(t("Collaborations"), COLLABORATIONS_AT_FIRST) }
+            } else {
+                val songs = (collaborations as? Load.Ready)?.value.orEmpty()
+                collaborationItems(app, songs, player.current?.id, showAllCollaborations) { showAllCollaborations = !showAllCollaborations }
+            }
 
-            val similar = extras?.similar.orEmpty()
-            if (similar.isNotEmpty()) {
+            val similar = info?.similarArtists.orEmpty()
+            if (artistInfo is Load.Loading) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        SectionHeader(t("Fans also like"), Modifier.padding(horizontal = PlatterSpacing.Gutter))
+                        SkeletonRail { CardSkeleton(CircleShape) }
+                    }
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) { BiographySkeleton() }
+            } else if (similar.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) { Rail(t("Fans also like"), similar) { ArtistCard(app, it) } }
             }
 
-            val bio = extras?.bio
             if (!bio.isNullOrBlank()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(horizontal = 12.dp)) {
@@ -259,12 +272,24 @@ fun ArtistPage(app: AppController, id: String) {
                         )
                         Row(Modifier.padding(top = 12.dp, start = PlatterSpacing.Bleed), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Chip(if (bioOpen) t("Show less") else t("Show more"), false) { bioOpen = !bioOpen }
-                            extras.lastFm?.let { url -> Chip("Last.fm", false) { openInBrowser(url) } }
+                            info?.lastFmUrl?.let { url -> Chip("Last.fm", false) { openInBrowser(url) } }
                         }
                     }
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun BiographySkeleton() {
+    Column(Modifier.padding(horizontal = PlatterSpacing.Gutter)) {
+        SectionHeader(t("Biography"))
+        SkeletonGroup {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (width in listOf(0.78f, 0.72f, 0.6f, 0.42f)) SkeletonLine(Modifier.fillMaxWidth(width))
+            }
         }
     }
 }
@@ -302,7 +327,9 @@ fun CollaboratorPage(app: AppController, name: String) {
     val loader = rememberLoader(client to "collaborator:$name") { app.collaborations(name) }
     val player by app.player.state.collectAsState()
 
-    LoadView(loader) { songs ->
+    LoadView(loader, loading = {
+        DetailSkeleton(192.dp, CircleShape) { TrackSectionSkeleton(t("Collaborations"), 5) }
+    }) { songs ->
         LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState()) {
             item {
                 Column {

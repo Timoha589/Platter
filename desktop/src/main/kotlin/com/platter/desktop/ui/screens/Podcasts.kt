@@ -36,6 +36,7 @@ import com.platter.desktop.AppDialog
 import com.platter.desktop.api.PodcastChannel
 import com.platter.desktop.api.PodcastEpisode
 import com.platter.desktop.ui.Cover
+import com.platter.desktop.ui.DetailSkeleton
 import com.platter.desktop.ui.LoadView
 import com.platter.desktop.ui.MenuEntry
 import com.platter.desktop.ui.MoreMenu
@@ -43,6 +44,7 @@ import com.platter.desktop.ui.OutlinedPill
 import com.platter.desktop.ui.PlatterColors
 import com.platter.desktop.ui.PlatterShapes
 import com.platter.desktop.ui.PlayCircle
+import com.platter.desktop.ui.SkeletonTracks
 import com.platter.desktop.ui.formatSeconds
 import com.platter.desktop.ui.rememberLoader
 
@@ -54,7 +56,11 @@ fun PodcastPage(app: AppController, id: String) {
     val loader = rememberLoader(Triple(client, id, app.podcastVersion)) { client.podcastChannel(id) }
     val player by app.player.state.collectAsState()
 
-    LoadView(loader) { channel ->
+    LoadView(loader, loading = {
+        DetailSkeleton(200.dp) {
+            SkeletonTracks(rowHeight = 76.dp, coverSize = 40.dp, numbered = false, coverShape = CircleShape)
+        }
+    }) { channel ->
         val episodes = channel.episodes.orEmpty()
         LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState()) {
             item {

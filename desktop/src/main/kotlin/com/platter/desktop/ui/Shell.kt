@@ -370,7 +370,19 @@ private fun Sidebar(app: AppController) {
                     Text(t("Liked Songs"), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            items(app.ownPlaylists) { Box(Modifier.padding(top = 4.dp)) { SidebarPlaylist(app, it) } }
+            if (app.playlistsInitiallyLoading && app.playlists.isEmpty()) {
+                item {
+                    SkeletonGroup {
+                        SkeletonTracks(
+                            count = 4, modifier = Modifier.padding(horizontal = SIDEBAR_ROW_INSET),
+                            rowHeight = PlatterSpacing.SidebarRowHeight + 4.dp, coverSize = PlatterSpacing.SidebarCover,
+                            numbered = false, trailing = false,
+                        )
+                    }
+                }
+            } else {
+                items(app.ownPlaylists) { Box(Modifier.padding(top = 4.dp)) { SidebarPlaylist(app, it) } }
+            }
 
             // Other people's public playlists, which fold away.
             if (public.isNotEmpty()) {

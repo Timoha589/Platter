@@ -22,11 +22,13 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.util.UnstableApi;
 import androidx.navigation.Navigation;
 import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.ConcatAdapter;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.cappielloantonio.tempo.R;
 import com.cappielloantonio.tempo.databinding.FragmentPodcastChannelCatalogueBinding;
 import com.cappielloantonio.tempo.helper.recyclerview.GridItemDecoration;
+import com.cappielloantonio.tempo.ui.adapter.SkeletonAdapter;
 import com.cappielloantonio.tempo.interfaces.ClickCallback;
 import com.cappielloantonio.tempo.ui.activity.MainActivity;
 import com.cappielloantonio.tempo.ui.adapter.PodcastChannelCatalogueAdapter;
@@ -99,11 +101,11 @@ public class PodcastChannelCatalogueFragment extends Fragment implements ClickCa
 
         podcastChannelCatalogueAdapter = new PodcastChannelCatalogueAdapter(this);
         podcastChannelCatalogueAdapter.setStateRestorationPolicy(RecyclerView.Adapter.StateRestorationPolicy.PREVENT_WHEN_EMPTY);
-        bind.podcastChannelCatalogueRecyclerView.setAdapter(podcastChannelCatalogueAdapter);
-        podcastChannelCatalogueViewModel.getPodcastChannels(getViewLifecycleOwner()).observe(getViewLifecycleOwner(), albums -> {
-            if (albums != null) {
-                podcastChannelCatalogueAdapter.setItems(albums);
-            }
+        SkeletonAdapter skeleton = new SkeletonAdapter(R.layout.skeleton_item_podcast_channel, 6);
+        bind.podcastChannelCatalogueRecyclerView.setAdapter(new ConcatAdapter(skeleton, podcastChannelCatalogueAdapter));
+        podcastChannelCatalogueViewModel.getPodcastChannels().observe(getViewLifecycleOwner(), channels -> {
+            skeleton.hide();
+            podcastChannelCatalogueAdapter.setItems(channels);
         });
 
         bind.podcastChannelCatalogueRecyclerView.setOnTouchListener((v, event) -> {

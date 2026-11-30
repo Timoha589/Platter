@@ -16,6 +16,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -44,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +60,7 @@ import com.platter.desktop.api.Playlist
 import com.platter.desktop.search.QueryVariants
 import com.platter.desktop.ui.AlbumCard
 import com.platter.desktop.ui.ArtistCard
+import com.platter.desktop.ui.CardSkeleton
 import com.platter.desktop.ui.Chip
 import com.platter.desktop.ui.Cover
 import com.platter.desktop.ui.LoadView
@@ -67,6 +70,8 @@ import com.platter.desktop.ui.PlatterMenu
 import com.platter.desktop.ui.PlatterMenuItem
 import com.platter.desktop.ui.hoverFill
 import com.platter.desktop.ui.PlatterShapes
+import com.platter.desktop.ui.SkeletonGrid
+import com.platter.desktop.ui.SkeletonGroup
 import com.platter.desktop.ui.TextInput
 import com.platter.desktop.ui.rememberLoader
 
@@ -106,7 +111,7 @@ fun LibraryScreen(app: AppController) {
         when (tab) {
             LibraryTab.Albums -> {
                 val loader = rememberLoader(client) { app.catalogue() }
-                LoadView(loader) { catalogue ->
+                LoadView(loader, loading = { LibrarySkeleton() }) { catalogue ->
                     val albums = remember(catalogue, wanted, albumSort) {
                         catalogue.albums
                             .filter { wanted.isEmpty() || QueryVariants.normalize(it.name).contains(wanted) || QueryVariants.normalize(it.artistLine()).contains(wanted) }
@@ -124,7 +129,7 @@ fun LibraryScreen(app: AppController) {
             }
             LibraryTab.Artists -> {
                 val loader = rememberLoader(client) { app.catalogue() }
-                LoadView(loader) { catalogue ->
+                LoadView(loader, loading = { LibrarySkeleton(CircleShape) }) { catalogue ->
                     val artists = remember(catalogue, wanted, artistSort) {
                         catalogue.artists
                             .filter { wanted.isEmpty() || QueryVariants.normalize(it.name).contains(wanted) }
@@ -135,23 +140,33 @@ fun LibraryScreen(app: AppController) {
             }
             LibraryTab.Playlists -> {
                 val playlists = app.playlists.filter { wanted.isEmpty() || QueryVariants.normalize(it.name).contains(wanted) }
-                LibraryGrid(slot) {
-                    if (wanted.isEmpty()) {
-                        card { TextTile(t("Liked Songs"), t("Playlist"), Icons.Filled.Favorite) { app.navigate(Screen.Liked) } }
-                        card { TextTile(t("New playlist"), t("Start an empty one"), Icons.Outlined.Add) { app.dialog = AppDialog.NewPlaylist(emptyList()) } }
+                val loading = app.playlistsInitiallyLoading && app.playlists.isEmpty()
+                val grid: @Composable () -> Unit = {
+                    LibraryGrid(slot) {
+                        if (wanted.isEmpty()) {
+                            card { TextTile(t("Liked Songs"), t("Playlist"), Icons.Filled.Favorite) { app.navigate(Screen.Liked) } }
+                            card { TextTile(t("New playlist"), t("Start an empty one"), Icons.Outlined.Add) { app.dialog = AppDialog.NewPlaylist(emptyList()) } }
+                        }
+                        if (loading) repeat(12) { card { CardSkeleton() } }
+                        else cards(playlists) { PlaylistCard(app, it) }
                     }
-                    cards(playlists) { PlaylistCard(app, it) }
                 }
+                if (loading) SkeletonGroup(content = grid) else grid()
             }
             LibraryTab.Genres -> {
                 val loader = rememberLoader(client) { client.genres().filter { !it.value.isNullOrBlank() }.sortedByDescending { it.albumCount ?: 0 } }
-                LoadView(loader) { genres ->
+                LoadView(loader, loading = { LibrarySkeleton() }) { genres ->
                     val shown = genres.filter { wanted.isEmpty() || QueryVariants.normalize(it.value).contains(wanted) }
                     LibraryGrid(slot) { cards(shown) { GenreCard(app, it) } }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun LibrarySkeleton(shape: Shape = PlatterShapes.Card) {
+    Box(Modifier.padding(vertical = 12.dp)) { SkeletonGrid(shape) }
 }
 
 /** "Sort: Name ▾", a pill that opens the choices. */

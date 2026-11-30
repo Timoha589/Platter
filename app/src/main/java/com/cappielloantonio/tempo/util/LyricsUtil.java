@@ -65,6 +65,8 @@ public class LyricsUtil {
 
         if (matchesDeviceLanguage(lyrics.getLang())) score += 2;
 
+        if (lyrics.getSynced() && lyrics.getCueLine() != null && !lyrics.getCueLine().isEmpty()) score += 1;
+
         return score;
     }
 

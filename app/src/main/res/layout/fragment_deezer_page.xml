@@ -90,13 +90,6 @@
             android:clipToPadding="false"
             android:paddingBottom="@dimen/global_padding_bottom" />
 
-        <ProgressBar
-            android:id="@+id/deezer_page_loader"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginTop="72dp" />
-
         <TextView
             android:id="@+id/deezer_page_error"
             style="@style/TitleMedium"

@@ -82,7 +82,9 @@ interface SubsonicService {
     suspend fun getPlaylist(@QueryMap params: Map<String, String>, @Query("id") id: String): ApiResponse
 
     @GET("getLyricsBySongId")
-    suspend fun getLyricsBySongId(@QueryMap params: Map<String, String>, @Query("id") id: String): ApiResponse
+    suspend fun getLyricsBySongId(
+        @QueryMap params: Map<String, String>, @Query("id") id: String, @Query("enhanced") enhanced: Boolean?,
+    ): ApiResponse
 
     @GET("getLyrics")
     suspend fun getLyrics(@QueryMap params: Map<String, String>, @Query("artist") artist: String?, @Query("title") title: String?): ApiResponse

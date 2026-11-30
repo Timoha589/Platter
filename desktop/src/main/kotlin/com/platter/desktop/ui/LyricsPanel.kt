@@ -32,12 +32,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
@@ -69,6 +71,8 @@ import com.platter.desktop.AppController
 import com.platter.desktop.api.LyricsPicker
 import com.platter.desktop.api.SongLyrics
 import com.platter.desktop.i18n.t
+import com.platter.desktop.player.PlayerState
+import com.platter.lyrics.KaraokeText
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -132,11 +136,26 @@ fun LyricsView(app: AppController, modifier: Modifier = Modifier.fillMaxSize(), 
         when {
             song == null -> Message(t("Play something to see its words"))
             !song.isMusic -> Message(t("There are no lyrics for this"))
-            else -> {
+            else -> key(app.client, song.id) {
                 val loader = rememberLoader(app.client to song.id) { app.lyricsFor(song) }
-                LoadView(loader) { lyrics ->
-                    if (lyrics.isEmpty) Message(t("No lyrics for this track")) else key(lyrics) { LyricsBody(app, lyrics, s.positionMs, centered, textScale) }
+                LoadView(loader, loading = { LyricsSkeleton(centered, textScale) }) { lyrics ->
+                    if (lyrics.isEmpty) Message(t("No lyrics for this track")) else key(lyrics) { LyricsBody(app, lyrics, s, centered, textScale) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsSkeleton(centered: Boolean, textScale: Float) {
+    SkeletonGroup(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 24.dp)) {
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(22.dp * textScale),
+            horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
+            for (width in listOf(0.74f, 0.58f, 0.85f, 0.67f, 0.47f, 0.79f)) {
+                SkeletonLine(Modifier.fillMaxWidth(width), 16.dp * textScale)
             }
         }
     }
@@ -170,14 +189,26 @@ private class LineMotion {
 }
 
 @Composable
-private fun LyricsBody(app: AppController, lyrics: SongLyrics, positionMs: Long, centered: Boolean, textScale: Float) {
+private fun LyricsBody(app: AppController, lyrics: SongLyrics, playerState: PlayerState, centered: Boolean, textScale: Float) {
     val synced = lyrics.isSynced
     val layer = lyrics.layer
     val offset = layer?.offset ?: 0
-    val timed = remember(lyrics) { if (synced) LyricsPicker.withIntro(layer?.line.orEmpty()) else emptyList() }
+    val timed = remember(lyrics) { if (synced) LyricsPicker.withIntro(lyrics.timedLines) else emptyList() }
     val texts = remember(lyrics) { if (synced) timed.map { it.value.orEmpty() } else lyrics.lines }
-    val clock = positionMs + offset
-    val active = if (synced) LyricsPicker.activeLine(timed, positionMs, offset) else -1
+    val introRows = timed.size - layer?.line.orEmpty().size
+    val hasCues = lyrics.karaokeByLine.isNotEmpty()
+    val playingCues = hasCues && playerState.isPlaying
+    val framePosition = remember(playerState.timelineRevision) { mutableLongStateOf(app.player.lyricsPositionMs()) }
+    LaunchedEffect(playingCues, framePosition) {
+        if (playingCues) {
+            while (true) withFrameMillis { framePosition.longValue = app.player.lyricsPositionMs() }
+        }
+    }
+    val settledPosition = rememberUpdatedState(if (hasCues) app.player.lyricsPositionMs() else playerState.positionMs)
+    val clock = if (playingCues) framePosition else settledPosition
+    val active by remember(timed, clock, offset) {
+        derivedStateOf { if (synced) LyricsPicker.activeLine(timed, clock.value, offset) else -1 }
+    }
 
     val listState = rememberLazyListState()
     val motion = remember { LineMotion() }
@@ -246,24 +277,23 @@ private fun LyricsBody(app: AppController, lyrics: SongLyrics, positionMs: Long,
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = top, bottom = bottom),
         ) {
             itemsIndexed(texts) { i, text ->
-                val dots = if (text.isBlank() && synced) gapFill(timed, i, active, clock) else 0f
+                val dots = if (text.isBlank() && synced && i <= active) {
+                    if (i < active) 1f else gapFill(timed, i, clock.value + offset)
+                } else 0f
                 val seek = if (synced) timed.getOrNull(i)?.let { LyricsPicker.seekPosition(it, offset) } else null
+                val karaoke = if (i == active) lyrics.karaokeByLine[i - introRows] else null
                 // Tapping a line moves the track to it - the nearest line, so the gaps are not dead.
-                LyricRow(text, i, active, synced, browsing, motion, fontSize, dots, centered, seek?.let { { app.player.seekMs(it) } })
+                LyricRow(text, i, active, synced, browsing, motion, fontSize, dots, centered,
+                    seek?.let { { app.player.seekMs(it) } }, karaoke, { clock.value + offset })
             }
         }
     }
 }
 
-/** How much of the wait that line [i] stands for has gone: 1 once it is past, 0 before it, the share of its time while it is sung. */
-private fun gapFill(timed: List<com.platter.desktop.api.LyricLine>, i: Int, active: Int, clock: Long): Float = when {
-    i < active -> 1f
-    i > active -> 0f
-    else -> {
-        val start = timed[i].start
-        val end = timed.getOrNull(i + 1)?.start
-        if (start == null || end == null || end <= start) 0f else ((clock - start).toFloat() / (end - start)).coerceIn(0f, 1f)
-    }
+private fun gapFill(timed: List<com.platter.desktop.api.LyricLine>, i: Int, clock: Long): Float {
+    val start = timed[i].start
+    val end = timed.getOrNull(i + 1)?.start
+    return if (start == null || end == null || end <= start) 0f else ((clock - start).toFloat() / (end - start)).coerceIn(0f, 1f)
 }
 
 @Composable
@@ -278,6 +308,8 @@ private fun LyricRow(
     gapFill: Float,
     centered: Boolean,
     onSeek: (() -> Unit)?,
+    karaoke: KaraokeText?,
+    lyricClock: () -> Long,
 ) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
@@ -320,13 +352,15 @@ private fun LyricRow(
         if (text.isBlank()) {
             Dots(gapFill, fontSize, centered)
         } else {
-            Text(
-                text,
-                style = MaterialTheme.typography.headlineMedium.copy(fontSize = fontSize, lineHeight = fontSize * 1.22f, fontWeight = FontWeight.Bold),
-                color = PlatterColors.White,
+            val style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = fontSize, lineHeight = fontSize * 1.22f, fontWeight = FontWeight.Bold,
                 textAlign = if (centered) TextAlign.Center else TextAlign.Start,
-                modifier = Modifier.fillMaxWidth(),
             )
+            if (karaoke != null) {
+                FilledLyricText(karaoke, lyricClock, style, Modifier.fillMaxWidth())
+            } else {
+                Text(text, Modifier.fillMaxWidth(), color = PlatterColors.White, style = style)
+            }
         }
     }
 }

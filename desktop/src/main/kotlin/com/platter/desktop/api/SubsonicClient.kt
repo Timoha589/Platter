@@ -249,7 +249,8 @@ class SubsonicClient(val credentials: Credentials, http: OkHttpClient = defaultH
     suspend fun lyrics(song: Song): SongLyrics {
         val id = song.id ?: return SongLyrics(null, null)
         val layer = try {
-            LyricsPicker.pick(call { it.getLyricsBySongId(params, id) }.lyricsList)
+            val enhanced = extensionVersions()["songLyrics"].orEmpty().any { it >= 2 }
+            LyricsPicker.pick(call { it.getLyricsBySongId(params, id, true.takeIf { enhanced }) }.lyricsList)
         } catch (e: SubsonicException) {
             null // an older server: it has no such endpoint
         }
@@ -265,15 +266,18 @@ class SubsonicClient(val credentials: Credentials, http: OkHttpClient = defaultH
 
     // --- the saved play queue -------------------------------------------------------
 
-    private var knownExtensions: Set<String>? = null
+    private var knownExtensions: Map<String, List<Int>>? = null
 
     /** What the server says it can do beyond Subsonic 1.16; empty on a server that does not know the question. */
-    suspend fun extensions(): Set<String> {
+    suspend fun extensions(): Set<String> = extensionVersions().keys
+
+    private suspend fun extensionVersions(): Map<String, List<Int>> {
         knownExtensions?.let { return it }
         val found = try {
-            call { it.getOpenSubsonicExtensions(params) }.openSubsonicExtensions.orEmpty().mapNotNull { it.name }.toSet()
+            call { it.getOpenSubsonicExtensions(params) }.openSubsonicExtensions.orEmpty()
+                .mapNotNull { extension -> extension.name?.let { it to extension.versions.orEmpty() } }.toMap()
         } catch (e: SubsonicException) {
-            emptySet()
+            emptyMap()
         }
         return found.also { knownExtensions = it }
     }
