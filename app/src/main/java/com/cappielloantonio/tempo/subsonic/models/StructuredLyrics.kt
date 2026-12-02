@@ -29,7 +29,7 @@ class StructuredLyrics {
             KaraokeText.ByteLine(line.index, line.value, line.end, line.cue.orEmpty().filterNotNull().map {
                 KaraokeText.ByteCue(it.start, it.end, it.byteStart, it.byteEnd)
             })
-        })
+        }) { index -> line?.getOrNull(index + 1)?.start }
     }
 
     companion object {

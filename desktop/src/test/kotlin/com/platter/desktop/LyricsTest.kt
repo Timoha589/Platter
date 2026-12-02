@@ -2,12 +2,16 @@ package com.platter.desktop
 
 import com.platter.desktop.api.Auth
 import com.platter.desktop.api.Credentials
+import com.platter.desktop.api.LyricCue
+import com.platter.desktop.api.LyricCueLine
 import com.platter.desktop.api.LyricLine
 import com.platter.desktop.api.LyricsList
 import com.platter.desktop.api.LyricsPicker
 import com.platter.desktop.api.Song
+import com.platter.desktop.api.SongLyrics
 import com.platter.desktop.api.StructuredLyrics
 import com.platter.desktop.api.SubsonicClient
+import com.platter.lyrics.KaraokeText
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -126,6 +130,40 @@ class LyricsTest {
         assertEquals(listOf(1f, 1f, 0.5f), row.cues.map { it.fillAt(630) })
         assertEquals(listOf(0f, 0f, 0f), row.cues.map { it.fillAt(99) })
         assertNull(lyrics.karaokeByLine[1])
+    }
+
+    @Test
+    fun `a start-only final syllable finishes at the local cadence before the line ends`() {
+        val line = KaraokeText.ByteLine(0, "go now", 5_000, listOf(
+            KaraokeText.ByteCue(1_000, null, 0, 1),
+            KaraokeText.ByteCue(1_300, null, 3, 5),
+        ))
+        val cues = KaraokeText.byLine(listOf(line)).getValue(0).cues
+        assertEquals(0f, cues.last().fillAt(1_299))
+        assertEquals(0.5f, cues.last().fillAt(1_450))
+        assertEquals(1f, cues.last().fillAt(1_600))
+    }
+
+    @Test
+    fun `a final cue padded to the next line finishes early but an independent end is respected`() {
+        val nextLineStart = 5_000
+        fun finalCue(firstEnd: Int, lastEnd: Int): KaraokeText.Cue {
+            val layer = layer("main", true, "en", line(1_000, "go now"), line(nextLineStart, "again"))
+            layer.cueLine = listOf(LyricCueLine().apply {
+                index = 0
+                value = "go now"
+                end = lastEnd
+                cue = listOf(
+                    LyricCue().apply { start = 1_000; end = firstEnd; byteStart = 0; byteEnd = 1 },
+                    LyricCue().apply { start = 1_300; end = lastEnd; byteStart = 3; byteEnd = 5 },
+                )
+            })
+            return SongLyrics(layer, null).karaokeByLine.getValue(0).cues.last()
+        }
+
+        assertEquals(1f, finalCue(1_300, nextLineStart).fillAt(1_600))
+        assertEquals(0.5f, finalCue(1_300, 3_900).fillAt(2_600))
+        assertEquals(3_700, finalCue(1_200, nextLineStart).durationMs)
     }
 
     @Test

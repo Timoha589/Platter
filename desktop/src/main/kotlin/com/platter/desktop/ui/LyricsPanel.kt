@@ -73,6 +73,7 @@ import com.platter.desktop.api.SongLyrics
 import com.platter.desktop.i18n.t
 import com.platter.desktop.player.PlayerState
 import com.platter.lyrics.KaraokeText
+import com.platter.lyrics.CueSweep
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -281,10 +282,13 @@ private fun LyricsBody(app: AppController, lyrics: SongLyrics, playerState: Play
                     if (i < active) 1f else gapFill(timed, i, clock.value + offset)
                 } else 0f
                 val seek = if (synced) timed.getOrNull(i)?.let { LyricsPicker.seekPosition(it, offset) } else null
-                val karaoke = if (i == active) lyrics.karaokeByLine[i - introRows] else null
+                val karaoke = lyrics.karaokeByLine[i - introRows]
+                val textColor = karaoke?.let {
+                    Color(CueSweep.rowColor(timed[i].start ?: it.firstStartMs, timed.getOrNull(active)?.start))
+                } ?: PlatterColors.White
                 // Tapping a line moves the track to it - the nearest line, so the gaps are not dead.
                 LyricRow(text, i, active, synced, browsing, motion, fontSize, dots, centered,
-                    seek?.let { { app.player.seekMs(it) } }, karaoke, { clock.value + offset })
+                    seek?.let { { app.player.seekMs(it) } }, karaoke, textColor, { clock.value + offset })
             }
         }
     }
@@ -309,6 +313,7 @@ private fun LyricRow(
     centered: Boolean,
     onSeek: (() -> Unit)?,
     karaoke: KaraokeText?,
+    textColor: Color,
     lyricClock: () -> Long,
 ) {
     val hover = remember { MutableInteractionSource() }
@@ -319,7 +324,7 @@ private fun LyricRow(
     val alpha by animateFloatAsState(
         when {
             !synced -> UNSYNCED_ALPHA
-            sung -> 1f
+            sung || karaoke != null -> 1f
             calm -> BROWSE_ALPHA
             else -> INACTIVE_ALPHA
         },
@@ -356,10 +361,10 @@ private fun LyricRow(
                 fontSize = fontSize, lineHeight = fontSize * 1.22f, fontWeight = FontWeight.Bold,
                 textAlign = if (centered) TextAlign.Center else TextAlign.Start,
             )
-            if (karaoke != null) {
+            if (karaoke != null && sung) {
                 FilledLyricText(karaoke, lyricClock, style, Modifier.fillMaxWidth())
             } else {
-                Text(text, Modifier.fillMaxWidth(), color = PlatterColors.White, style = style)
+                Text(text, Modifier.fillMaxWidth(), color = textColor, style = style)
             }
         }
     }

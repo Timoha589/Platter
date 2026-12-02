@@ -49,6 +49,7 @@ import com.cappielloantonio.tempo.viewmodel.PlayerBottomSheetViewModel;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.MoreExecutors;
 import com.platter.lyrics.KaraokeText;
+import com.platter.lyrics.CueSweep;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -85,18 +86,20 @@ public class PlayerLyricsFragment extends Fragment {
 
             long untilNext = displaySyncedLyrics();
 
-            syncLyricsHandler.postDelayed(this, Math.max(MIN_TICK, Math.min(SYNC_TICK, untilNext)));
+            if (untilNext == NEXT_FRAME) bind.getRoot().postOnAnimation(this);
+            else syncLyricsHandler.postDelayed(this, Math.max(MIN_TICK, Math.min(SYNC_TICK, untilNext)));
         }
     };
 
     private static final long SYNC_TICK = 250;
     private static final long MIN_TICK = 16;
+    private static final long NEXT_FRAME = 0;
 
     private final Player.Listener lyricsClockListener = new Player.Listener() {
         @Override
         public void onEvents(@NonNull Player player, @NonNull Player.Events events) {
             if (syncLyricsTicking && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY)) {
-                syncLyricsHandler.removeCallbacks(syncLyricsRunnable);
+                removeSyncCallback();
                 syncLyricsRunnable.run();
             }
         }
@@ -384,8 +387,13 @@ public class PlayerLyricsFragment extends Fragment {
 
     private void stopSyncTicker() {
         syncLyricsTicking = false;
-        syncLyricsHandler.removeCallbacks(syncLyricsRunnable);
+        removeSyncCallback();
         requestFullRefreshRate(false);
+    }
+
+    private void removeSyncCallback() {
+        syncLyricsHandler.removeCallbacks(syncLyricsRunnable);
+        if (bind != null) bind.getRoot().removeCallbacks(syncLyricsRunnable);
     }
 
     /*
@@ -618,7 +626,8 @@ public class PlayerLyricsFragment extends Fragment {
             });
 
             if (synced) {
-                lineView.setAlpha(INACTIVE_ALPHA);
+                if (cueText != null) lineView.setTextColor(CueSweep.UPCOMING_GRAY);
+                else lineView.setAlpha(INACTIVE_ALPHA);
                 lineView.setScaleX(INACTIVE_SCALE);
                 lineView.setScaleY(INACTIVE_SCALE);
             }
@@ -757,12 +766,18 @@ public class PlayerLyricsFragment extends Fragment {
      */
     private void applyLineStyles() {
         boolean synced = LyricsUtil.isSynced(renderedLyrics);
+        Integer activeStart = activeLineIndex >= 0 ? lineStates.get(activeLineIndex).start : null;
 
         for (int index = 0; index < lineViews.size(); index++) {
             TextView lineView = lineViews.get(index);
             boolean sung = !synced || index == activeLineIndex;
 
             float alpha = sung ? 1f : browsing ? BROWSE_ALPHA : INACTIVE_ALPHA;
+            LineState state = lineStates.get(index);
+            if (synced && state.karaoke != null) {
+                lineView.setTextColor(CueSweep.rowColor(state.start, activeStart));
+                alpha = 1f;
+            }
             float scale = sung ? 1f : INACTIVE_SCALE;
 
             /*
@@ -943,7 +958,7 @@ public class PlayerLyricsFragment extends Fragment {
         setActiveLine(active);
         if (active >= 0) {
             LyricsCueText karaoke = lineStates.get(active).karaoke;
-            if (karaoke != null) untilNext = Math.min(untilNext, karaoke.update(timestamp, MIN_TICK));
+            if (karaoke != null) untilNext = Math.min(untilNext, karaoke.update(timestamp, NEXT_FRAME));
         }
 
         if (introDots != null && active < 0) {

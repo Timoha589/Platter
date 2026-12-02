@@ -17,7 +17,7 @@ class SongLyrics(val layer: StructuredLyrics?, val plain: String?) {
             KaraokeText.ByteLine(line.index, line.value, line.end, line.cue.orEmpty().filterNotNull().map {
                 KaraokeText.ByteCue(it.start, it.end, it.byteStart, it.byteEnd)
             })
-        })
+        }) { index -> layer?.line?.getOrNull(index + 1)?.start }
     }
 
     val timedLines: List<LyricLine>

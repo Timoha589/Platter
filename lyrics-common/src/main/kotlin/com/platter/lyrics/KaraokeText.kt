@@ -24,16 +24,16 @@ class KaraokeText private constructor(val value: String, val cues: List<Cue>) {
 
     companion object {
         private const val DEFAULT_CUE_MS = 250
-        const val UPCOMING_GRAY = 0xFF8C8C8C.toInt()
 
-        fun byLine(lines: List<ByteLine>): Map<Int, KaraokeText> =
+        fun byLine(lines: List<ByteLine>, nextLineStart: (Int) -> Int? = { null }): Map<Int, KaraokeText> =
             lines.mapNotNull { line -> line.index?.let { it to line } }.groupBy({ it.first }, { it.second })
                 .mapNotNull { (index, parts) ->
-                    val texts = parts.mapNotNull(::fromUtf8)
+                    val nextStart = nextLineStart(index)
+                    val texts = parts.mapNotNull { fromUtf8(it, nextStart) }
                     if (texts.size == parts.size) index to combine(texts) else null
                 }.toMap()
 
-        private fun fromUtf8(line: ByteLine): KaraokeText? {
+        private fun fromUtf8(line: ByteLine, nextLineStart: Int?): KaraokeText? {
             val value = line.value
             val timings = line.cues
             if (value.isNullOrBlank() || timings.isEmpty()) return null
@@ -57,20 +57,41 @@ class KaraokeText private constructor(val value: String, val cues: List<Cue>) {
             }
             boundaries[bytes] = utf16
 
-            val cues = timings.mapIndexedNotNull { index, timing ->
-                val start = timing.start?.takeIf { it >= 0 } ?: return@mapIndexedNotNull null
-                val byteStart = timing.byteStart ?: return@mapIndexedNotNull null
-                val byteEnd = timing.byteEnd ?: return@mapIndexedNotNull null
-                if (byteStart < 0 || byteEnd < byteStart || byteEnd >= bytes) return@mapIndexedNotNull null
-                val from = boundaries[byteStart]
-                val until = boundaries[byteEnd + 1]
-                if (from < 0 || until < 0) return@mapIndexedNotNull null
+            val cues = buildList<Cue> {
+                for ((index, timing) in timings.withIndex()) {
+                    val start = timing.start?.takeIf { it >= 0 } ?: continue
+                    val byteStart = timing.byteStart ?: continue
+                    val byteEnd = timing.byteEnd ?: continue
+                    if (byteStart < 0 || byteEnd < byteStart || byteEnd >= bytes) continue
+                    val from = boundaries[byteStart]
+                    val until = boundaries[byteEnd + 1]
+                    if (from < 0 || until < 0) continue
 
-                val end = timing.end ?: timings.getOrNull(index + 1)?.start ?: line.end
-                val duration = end?.let { it.coerceAtLeast(start) - start } ?: DEFAULT_CUE_MS
-                Cue(from, until, start, duration)
+                    val duration = if (index == timings.lastIndex) {
+                        finalCueDuration(start, timing.end, line.end, nextLineStart, this)
+                    } else {
+                        val end = timing.end ?: timings[index + 1].start ?: line.end
+                        end?.let { it.coerceAtLeast(start) - start } ?: DEFAULT_CUE_MS
+                    }
+                    add(Cue(from, until, start, duration))
+                }
             }
             return if (cues.isEmpty()) null else KaraokeText(value, cues)
+        }
+
+        private fun finalCueDuration(start: Int, end: Int?, lineEnd: Int?, nextLineStart: Int?, earlier: List<Cue>): Int {
+            if (end != null && (end != lineEnd || end != nextLineStart)) return end.coerceAtLeast(start) - start
+
+            val recent = earlier.takeLast(5).map { it.durationMs }.filter { it > 0 }.sorted()
+            val estimate = recent.getOrNull(recent.size / 2)?.coerceIn(120, 600) ?: DEFAULT_CUE_MS
+            if (end == null) return lineEnd?.let { minOf(estimate, it.coerceAtLeast(start) - start) } ?: estimate
+
+            // Navidrome can fill in every cue's end from the next start, including the next row for the final cue.
+            // Only shorten a supplied end when the boundaries follow that pattern and the tail is unusually long.
+            val duration = end.coerceAtLeast(start) - start
+            val contiguous = earlier.isNotEmpty() && earlier.last().let { it.startMs + it.durationMs == start } &&
+                earlier.zipWithNext().all { (cue, next) -> cue.startMs + cue.durationMs == next.startMs }
+            return if (contiguous && duration > maxOf(1_200, estimate * 3)) estimate else duration
         }
 
         /** Concurrent vocal parts share the parent row and keep their individual cue clocks. */
