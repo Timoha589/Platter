@@ -20,6 +20,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
@@ -70,6 +71,7 @@ public class MainActivity extends BaseActivity {
     private BottomNavigationView bottomNavigationView;
     public NavController navController;
     private BottomSheetBehavior bottomSheetBehavior;
+    private final MutableLiveData<Boolean> fullPlayerVisible = new MutableLiveData<>(false);
     private MiniPlayerClearance miniPlayerClearance;
     private FeedbackBanner feedbackBanner;
     private final SongRepository songRepository = new SongRepository();
@@ -346,11 +348,8 @@ public class MainActivity extends BaseActivity {
     }
 
     public void setBottomSheetVisibility(boolean visibility) {
-        if (visibility) {
-            findViewById(R.id.player_bottom_sheet).setVisibility(View.VISIBLE);
-        } else {
-            findViewById(R.id.player_bottom_sheet).setVisibility(View.GONE);
-        }
+        bind.playerBottomSheet.setVisibility(visibility ? View.VISIBLE : View.GONE);
+        updateFullPlayerVisibility();
     }
 
     private void checkBottomSheetAfterStateChanged() {
@@ -409,6 +408,15 @@ public class MainActivity extends BaseActivity {
 
     public boolean isBottomSheetCollapsed() {
         return bottomSheetBehavior.getState() == BottomSheetBehavior.STATE_COLLAPSED;
+    }
+
+    public LiveData<Boolean> getFullPlayerVisible() {
+        return fullPlayerVisible;
+    }
+
+    private void updateFullPlayerVisibility() {
+        boolean visible = isBottomSheetExpanded() && bind.playerBottomSheet.getVisibility() == View.VISIBLE;
+        if (!Objects.equals(fullPlayerVisible.getValue(), visible)) fullPlayerVisible.setValue(visible);
     }
 
     private final BottomSheetBehavior.BottomSheetCallback bottomSheetCallback =
@@ -493,6 +501,7 @@ public class MainActivity extends BaseActivity {
      * for a sheet opened before the player's view existed.
      */
     public void syncBottomSheetDecor() {
+        updateFullPlayerVisibility();
         switch (bottomSheetBehavior.getState()) {
             case BottomSheetBehavior.STATE_EXPANDED:
                 animateBottomSheet(1f);

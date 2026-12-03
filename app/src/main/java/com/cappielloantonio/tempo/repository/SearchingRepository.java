@@ -1,7 +1,9 @@
 package com.cappielloantonio.tempo.repository;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
+import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.media3.common.util.UnstableApi;
 
@@ -31,7 +33,8 @@ public class SearchingRepository {
     /** How many recent searches the screen offers before the list stops being a shortcut. */
     private static final int RECENT_SEARCH_LIMIT = 12;
 
-    private final RecentSearchDao recentSearchDao = AppDatabase.getInstance().recentSearchDao();
+    private final AppDatabase database = AppDatabase.getInstance();
+    private final RecentSearchDao recentSearchDao = database.recentSearchDao();
 
     /*
      * The requests behind the search currently on screen. Results arrive while
@@ -52,7 +55,8 @@ public class SearchingRepository {
      * loading state it can never come out of. A failed spelling contributes a
      * null slot rather than silence.
      */
-    public MutableLiveData<List<SearchResult3>> search3(List<QueryVariants.Variant> variants, boolean expandTracks) {
+    public MutableLiveData<List<SearchResult3>> search3(List<QueryVariants.Variant> variants, boolean expandTracks,
+                                                        @Nullable Consumer<SearchResult3> onPreview) {
         MutableLiveData<List<SearchResult3>> results = new MutableLiveData<>();
 
         cancelPendingSearch();
@@ -76,14 +80,14 @@ public class SearchingRepository {
                     .search3(query, TrackSearch.PAGE_SIZE, 20, 20);
 
             enqueueSearch(call, currentGeneration, result -> {
-                Runnable complete = () -> {
-                    collected[slot] = result;
+                Consumer<SearchResult3> complete = answer -> {
+                    collected[slot] = answer;
                     if (--outstanding[0] == 0) results.setValue(Arrays.asList(collected));
                 };
                 if (slot == 0 && expandTracks && result != null) {
-                    addPhraseMatches(query, result, currentGeneration, complete);
+                    addPhraseMatches(query, result, currentGeneration, outstanding[0] > 1, onPreview, complete);
                 } else {
-                    complete.run();
+                    complete.accept(result);
                 }
             });
         }
@@ -91,21 +95,27 @@ public class SearchingRepository {
         return results;
     }
 
-    private void addPhraseMatches(String query, SearchResult3 result, int currentGeneration, Runnable complete) {
+    private void addPhraseMatches(String query, SearchResult3 result, int currentGeneration, boolean waitingForVariants,
+                                  @Nullable Consumer<SearchResult3> onPreview, Consumer<SearchResult3> complete) {
         List<Child> first = result.getSongs() == null ? Collections.emptyList() : result.getSongs();
         TrackSearch trackSearch = new TrackSearch(query);
         boolean exact = first.stream().anyMatch(song -> trackSearch.match(song.getTitle(), song.artistLine(), song.getArtist()) > 0);
         String phrase = trackSearch.phrase(first.size(), exact);
+        if (onPreview != null && (waitingForVariants || phrase != null)) onPreview.accept(result);
         if (phrase == null) {
-            complete.run();
+            complete.accept(result);
             return;
         }
 
         List<Child> songs = new ArrayList<>(first);
         int offset = phrase.equals(query) ? first.size() : 0;
         loadSongPages(phrase, offset, songs, currentGeneration, () -> {
-            result.setSongs(songs);
-            complete.run();
+            // Ranking can still be reading the first page on its worker thread.
+            SearchResult3 expanded = new SearchResult3();
+            expanded.setArtists(result.getArtists());
+            expanded.setAlbums(result.getAlbums());
+            expanded.setSongs(songs);
+            complete.accept(expanded);
         });
     }
 
@@ -167,79 +177,14 @@ public class SearchingRepository {
     }
 
     public void insert(RecentSearch recentSearch) {
-        InsertThreadSafe insert = new InsertThreadSafe(recentSearchDao, recentSearch);
-        Thread thread = new Thread(insert);
-        thread.start();
+        database.getTransactionExecutor().execute(() -> recentSearchDao.insert(recentSearch));
     }
 
     public void delete(RecentSearch recentSearch) {
-        DeleteThreadSafe delete = new DeleteThreadSafe(recentSearchDao, recentSearch);
-        Thread thread = new Thread(delete);
-        thread.start();
+        database.getTransactionExecutor().execute(() -> recentSearchDao.delete(recentSearch));
     }
 
-    public List<String> getRecentSearchSuggestion() {
-        List<String> recent = new ArrayList<>();
-
-        RecentThreadSafe suggestionsThread = new RecentThreadSafe(recentSearchDao);
-        Thread thread = new Thread(suggestionsThread);
-        thread.start();
-
-        try {
-            thread.join();
-            recent = suggestionsThread.getRecent();
-        } catch (InterruptedException e) {
-            e.printStackTrace();
-        }
-
-        return recent;
-    }
-
-    private static class DeleteThreadSafe implements Runnable {
-        private final RecentSearchDao recentSearchDao;
-        private final RecentSearch recentSearch;
-
-        public DeleteThreadSafe(RecentSearchDao recentSearchDao, RecentSearch recentSearch) {
-            this.recentSearchDao = recentSearchDao;
-            this.recentSearch = recentSearch;
-        }
-
-        @Override
-        public void run() {
-            recentSearchDao.delete(recentSearch);
-        }
-    }
-
-    private static class InsertThreadSafe implements Runnable {
-        private final RecentSearchDao recentSearchDao;
-        private final RecentSearch recentSearch;
-
-        public InsertThreadSafe(RecentSearchDao recentSearchDao, RecentSearch recentSearch) {
-            this.recentSearchDao = recentSearchDao;
-            this.recentSearch = recentSearch;
-        }
-
-        @Override
-        public void run() {
-            recentSearchDao.insert(recentSearch);
-        }
-    }
-
-    private static class RecentThreadSafe implements Runnable {
-        private final RecentSearchDao recentSearchDao;
-        private List<String> recent = new ArrayList<>();
-
-        public RecentThreadSafe(RecentSearchDao recentSearchDao) {
-            this.recentSearchDao = recentSearchDao;
-        }
-
-        @Override
-        public void run() {
-            recent = recentSearchDao.getRecent(RECENT_SEARCH_LIMIT);
-        }
-
-        public List<String> getRecent() {
-            return recent;
-        }
+    public LiveData<List<String>> getRecentSearches() {
+        return recentSearchDao.getRecent(RECENT_SEARCH_LIMIT);
     }
 }

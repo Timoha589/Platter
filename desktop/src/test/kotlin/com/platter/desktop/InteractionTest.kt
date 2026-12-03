@@ -248,9 +248,13 @@ class InteractionTest {
                 assertTrue(fake.requestsTo("search3").any { it.queryParameter("query") == "U2" })
 
                 field.performTextReplacement("7")
-                step(16)
+                val exactHit = onAllNodesWithText("Short Title Artist", substring = true)
+                waitUntil(timeoutMillis = 4_000) {
+                    step(1)
+                    exactHit.fetchSemanticsNodes().isNotEmpty()
+                }
                 onNodeWithText("Top result").assertIsDisplayed()
-                onAllNodesWithText("Short Title Artist", substring = true).onFirst().assertIsDisplayed()
+                exactHit.onFirst().assertIsDisplayed()
                 onAllNodesWithText("7 Days", substring = true).assertCountEquals(0)
                 assertTrue(fake.requestsTo("search3").any {
                     it.queryParameter("query") == "7" && it.queryParameter("songOffset") == "20"

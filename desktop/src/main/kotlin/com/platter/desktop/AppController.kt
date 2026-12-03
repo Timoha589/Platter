@@ -60,8 +60,10 @@ import com.platter.desktop.player.mediaLocation
 import com.platter.desktop.remote.RemoteControl
 import com.platter.desktop.search.FuzzyIndex
 import com.platter.desktop.search.LibrarySignals
+import com.platter.desktop.search.QueryVariants
 import com.platter.desktop.search.RankedResults
 import com.platter.desktop.search.SearchEngine
+import com.platter.desktop.search.SearchRanker
 import com.platter.desktop.search.TrackCatalogue
 import com.platter.search.TrackSearch
 import com.platter.desktop.wave.PremiumServer
@@ -1073,6 +1075,19 @@ class AppController(
         scope.launch { runCatching { catalogue() } }
     }
 
+    /** A search of the open track index, without corrections or a server request. */
+    suspend fun previewSearch(query: String): RankedResults? {
+        val source = client ?: return null
+        val tracks = trackCatalogue ?: return null
+        val account = (serverUrl ?: source.credentials.serverUrl) to source.credentials.username
+        if (trackAccount != account) return null
+        val matches = tracks.find(query, allowCorrections = false)
+        if (matches.isEmpty() || trackCatalogue !== tracks) return null
+        return withContext(Dispatchers.Default) {
+            SearchRanker.rank(QueryVariants.of(query), emptyList(), LibrarySignals.Empty, localTracks = matches)
+        }.takeUnless { it.isEmpty || trackCatalogue !== tracks }
+    }
+
     /** The query and its rewrites, ranked the way the Android app ranks them. */
     suspend fun search(query: String, onLocal: ((RankedResults) -> Unit)? = null): RankedResults {
         val c = client ?: return RankedResults.Empty
@@ -1505,10 +1520,12 @@ class AppController(
     // --- control from other programs ------------------------------------------------
 
     private var remote: RemoteControl? = null
+    private val remoteLock = Any()
+    private var closing = false
 
     /** Lets Jarvis and the like drive the player (see [RemoteControl]); the window starts it, tests leave it off. */
-    fun startRemoteControl() {
-        if (remote != null || !saved.remoteControl) return
+    fun startRemoteControl() = synchronized(remoteLock) {
+        if (closing || remote != null || !saved.remoteControl) return@synchronized
         // Whatever goes wrong here (a runtime built without jdk.httpserver) must not keep the player from opening.
         try {
             remote = RemoteControl(this, store.directory.resolve("remote.json")).also { it.start() }
@@ -1523,8 +1540,11 @@ class AppController(
             job.cancel()
             runBlocking { withTimeoutOrNull(500) { job.join() } }
         }
-        remote?.stop()
-        remote = null
+        synchronized(remoteLock) {
+            closing = true
+            remote?.stop()
+            remote = null
+        }
         trackCatalogue?.cancel()
         background.forEach { it.cancel() }
         downloader.cancelAll()

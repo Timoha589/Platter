@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MediatorLiveData;
@@ -148,6 +149,22 @@ public class SearchViewModel extends AndroidViewModel {
         return results;
     }
 
+    /** Reuses the open index while typing, before the pause that triggers network search. */
+    public void previewLocalResults() {
+        TrackCatalogue tracks = trackCatalogue;
+        if (tracks == null || !Objects.equals(trackServer, Preferences.getServer())
+                || !Objects.equals(trackUser, Preferences.getUser())) return;
+
+        String typed = query;
+        int generation = searchGeneration;
+        rankingExecutor.execute(() -> {
+            if (generation != searchGeneration) return;
+            List<TrackIndex.Match<Child>> local = tracks.find(typed, false);
+            if (local.isEmpty() || generation != searchGeneration) return;
+            publish(SearchRanker.rank(QueryVariants.of(typed), Collections.emptyList(), librarySignals(), null, local), generation);
+        });
+    }
+
     /**
      * Runs {@code query}, and every rewrite of it worth trying, replacing
      * whatever search was in progress.
@@ -176,7 +193,11 @@ public class SearchViewModel extends AndroidViewModel {
             }
         });
 
-        fetch(variants, true, raw -> {
+        fetch(variants, true, first -> {
+            if (generation != searchGeneration) return;
+            RankedResults preview = SearchRanker.rank(variants, Collections.singletonList(first), librarySignals(), null, local);
+            if (!preview.isEmpty()) publish(preview, generation);
+        }, raw -> {
             if (generation != searchGeneration) return;
             RankedResults ranked = SearchRanker.rank(variants, raw, librarySignals(), null, local);
             if (!ranked.hasStrongMatch() && trackSearch.allowsCorrections()
@@ -190,7 +211,7 @@ public class SearchViewModel extends AndroidViewModel {
                     allVariants.addAll(guesses);
                     mainHandler.post(() -> {
                         if (generation != searchGeneration) return;
-                        fetch(guesses, false, retry -> {
+                        fetch(guesses, false, null, retry -> {
                             if (generation != searchGeneration) return;
                             if (retry.stream().allMatch(Objects::isNull)) {
                                 publish(ranked, generation);
@@ -209,9 +230,11 @@ public class SearchViewModel extends AndroidViewModel {
         });
     }
 
-    private void fetch(List<QueryVariants.Variant> variants, boolean expandTracks, Consumer<List<SearchResult3>> onResults) {
+    private void fetch(List<QueryVariants.Variant> variants, boolean expandTracks,
+                       @Nullable Consumer<SearchResult3> onPreview, Consumer<List<SearchResult3>> onResults) {
         if (currentSource != null) results.removeSource(currentSource);
-        currentSource = searchingRepository.search3(variants, expandTracks);
+        currentSource = searchingRepository.search3(variants, expandTracks, onPreview == null ? null :
+                first -> rankingExecutor.execute(() -> onPreview.accept(first)));
         results.addSource(currentSource, raw -> rankingExecutor.execute(() -> onResults.accept(raw)));
     }
 
@@ -337,8 +360,8 @@ public class SearchViewModel extends AndroidViewModel {
         searchingRepository.delete(new RecentSearch(search, 0));
     }
 
-    public List<String> getRecentSearchSuggestion() {
-        return new ArrayList<>(searchingRepository.getRecentSearchSuggestion());
+    public LiveData<List<String>> getRecentSearches() {
+        return searchingRepository.getRecentSearches();
     }
 
     @Override

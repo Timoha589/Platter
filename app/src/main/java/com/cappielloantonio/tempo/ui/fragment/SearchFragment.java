@@ -14,11 +14,13 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
@@ -27,16 +29,21 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.session.MediaBrowser;
 import androidx.media3.session.SessionToken;
 import androidx.navigation.Navigation;
+import androidx.recyclerview.widget.ConcatAdapter;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.cappielloantonio.tempo.R;
 import com.cappielloantonio.tempo.databinding.FragmentSearchBinding;
+import com.cappielloantonio.tempo.databinding.ItemSearchDeezerBinding;
+import com.cappielloantonio.tempo.databinding.ItemSearchRailBinding;
+import com.cappielloantonio.tempo.databinding.ItemSearchSuggestionsBinding;
+import com.cappielloantonio.tempo.databinding.ItemSearchTopResultBinding;
 import com.cappielloantonio.tempo.deemix.DeemixQuota;
 import com.cappielloantonio.tempo.deemix.DeezerPreviewPlayer;
 import com.cappielloantonio.tempo.glide.CustomGlideRequest;
 import com.cappielloantonio.tempo.helper.recyclerview.CustomLinearSnapHelper;
 import com.cappielloantonio.tempo.helper.search.RankedResults;
-import com.cappielloantonio.tempo.helper.view.SkeletonView;
 import com.cappielloantonio.tempo.lyricsearch.LyricMatch;
 import com.cappielloantonio.tempo.interfaces.ClickCallback;
 import com.cappielloantonio.tempo.service.MediaManager;
@@ -48,6 +55,7 @@ import com.cappielloantonio.tempo.ui.adapter.ArtistAdapter;
 import com.cappielloantonio.tempo.ui.adapter.DeezerArtistAdapter;
 import com.cappielloantonio.tempo.ui.adapter.DeezerResultAdapter;
 import com.cappielloantonio.tempo.ui.adapter.LyricMatchAdapter;
+import com.cappielloantonio.tempo.ui.adapter.SkeletonAdapter;
 import com.cappielloantonio.tempo.ui.adapter.SongHorizontalAdapter;
 import com.cappielloantonio.tempo.util.Constants;
 import com.cappielloantonio.tempo.util.MusicUtil;
@@ -79,6 +87,19 @@ public class SearchFragment extends Fragment implements ClickCallback {
     private static final long TYPING_PAUSE_MS = 250;
 
     private FragmentSearchBinding bind;
+    private ItemSearchSuggestionsBinding suggestions;
+    private ItemSearchTopResultBinding topResult;
+    private ItemSearchDeezerBinding deezer;
+    private SectionAdapter suggestionsSection;
+    private SectionAdapter topSection;
+    private SectionAdapter artistSection;
+    private SectionAdapter albumSection;
+    private SectionAdapter songHeading;
+    private SectionAdapter lyricHeading;
+    private SectionAdapter emptySection;
+    private SectionAdapter deezerSection;
+    private SkeletonAdapter resultsSkeleton;
+    private SkeletonAdapter lyricsSkeleton;
     private MainActivity activity;
     private SearchViewModel searchViewModel;
     private DeezerSearchViewModel deezerViewModel;
@@ -99,12 +120,14 @@ public class SearchFragment extends Fragment implements ClickCallback {
 
     /** What is currently on screen, so the top card can play into the same queue. */
     private RankedResults currentResults = RankedResults.empty();
+    private String displayedQuery;
 
     /** Everything the lyrics search found, before what the songs section already shows is taken out. */
     private List<LyricMatch> lyricMatches = new ArrayList<>();
 
     /** Deezer's tracks and albums, before the songs the songs section already shows are taken out. */
     private List<DeezerHit> deezerRows = new ArrayList<>();
+    private Set<String> listedSongIds = Collections.emptySet();
 
     /* Whether the library has answered the current query - with results or with nothing. */
     private boolean answered = false;
@@ -190,40 +213,37 @@ public class SearchFragment extends Fragment implements ClickCallback {
         super.onDestroyView();
 
         cancelScheduledSearch();
+        bind.searchScrollView.setAdapter(null);
         bind = null;
     }
 
     private void initSearchResultView() {
-        // Artists
-        bind.searchResultArtistRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
-        bind.searchResultArtistRecyclerView.setHasFixedSize(true);
+        RecyclerView list = bind.searchScrollView;
+        // Inflating the section views against the list already needs its layout manager.
+        list.setLayoutManager(new LinearLayoutManager(requireContext()));
+        list.setItemAnimator(null);
+
+        LayoutInflater inflater = getLayoutInflater();
+        suggestions = ItemSearchSuggestionsBinding.inflate(inflater, list, false);
+        topResult = ItemSearchTopResultBinding.inflate(inflater, list, false);
+        deezer = ItemSearchDeezerBinding.inflate(inflater, list, false);
+        suggestionsSection = new SectionAdapter(suggestions.getRoot());
+        topSection = new SectionAdapter(topResult.getRoot());
+        deezerSection = new SectionAdapter(deezer.getRoot());
+        emptySection = new SectionAdapter(inflater.inflate(R.layout.item_search_empty, list, false));
+        songHeading = heading(R.string.search_title_song);
+        lyricHeading = heading(R.string.search_title_lyrics);
+        resultsSkeleton = new SkeletonAdapter(R.layout.skeleton_search_results, 1);
+        lyricsSkeleton = new SkeletonAdapter(R.layout.skeleton_item_lyric_row, 2);
+        resultsSkeleton.hide();
+        lyricsSkeleton.hide();
 
         artistAdapter = new ArtistAdapter(this);
-        bind.searchResultArtistRecyclerView.setAdapter(artistAdapter);
-
-        CustomLinearSnapHelper artistSnapHelper = new CustomLinearSnapHelper();
-        artistSnapHelper.attachToRecyclerView(bind.searchResultArtistRecyclerView);
-
-        // Albums
-        bind.searchResultAlbumRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
-        bind.searchResultAlbumRecyclerView.setHasFixedSize(true);
-
         albumAdapter = new AlbumAdapter(this);
-        bind.searchResultAlbumRecyclerView.setAdapter(albumAdapter);
-
-        CustomLinearSnapHelper albumSnapHelper = new CustomLinearSnapHelper();
-        albumSnapHelper.attachToRecyclerView(bind.searchResultAlbumRecyclerView);
-
-        // Songs
-        bind.searchResultTracksRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
-        bind.searchResultTracksRecyclerView.setHasFixedSize(true);
+        artistSection = rail(R.string.search_title_artist, artistAdapter);
+        albumSection = rail(R.string.search_title_album, albumAdapter);
 
         songHorizontalAdapter = new SongHorizontalAdapter(this, true, false, null);
-        bind.searchResultTracksRecyclerView.setAdapter(songHorizontalAdapter);
-
-        // Songs the query is a line of
-        bind.searchLyricsRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
-
         lyricAdapter = new LyricMatchAdapter(match -> {
             playLyricMatch(match);
             return kotlin.Unit.INSTANCE;
@@ -240,12 +260,6 @@ public class SearchFragment extends Fragment implements ClickCallback {
             confirmDownload(hit);
             return kotlin.Unit.INSTANCE;
         });
-        bind.searchLyricsRecyclerView.setAdapter(lyricAdapter);
-
-        // Deezer, through Deemix plus: artists in a rail, then tracks and albums
-        bind.searchDeezerArtistRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
-        bind.searchDeezerArtistRecyclerView.setHasFixedSize(true);
-
         deezerArtistAdapter = new DeezerArtistAdapter(hit -> {
             openDeezer(hit);
             return kotlin.Unit.INSTANCE;
@@ -253,13 +267,7 @@ public class SearchFragment extends Fragment implements ClickCallback {
             confirmDownload(hit);
             return kotlin.Unit.INSTANCE;
         });
-        bind.searchDeezerArtistRecyclerView.setAdapter(deezerArtistAdapter);
-
-        CustomLinearSnapHelper deezerArtistSnapHelper = new CustomLinearSnapHelper();
-        deezerArtistSnapHelper.attachToRecyclerView(bind.searchDeezerArtistRecyclerView);
-
-        bind.searchDeezerRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
-
+        configureRail(deezer.searchDeezerArtistRecyclerView, deezerArtistAdapter);
         deezerAdapter = new DeezerResultAdapter(hit -> {
             playDeezerTrack(hit);
             return kotlin.Unit.INSTANCE;
@@ -270,7 +278,30 @@ public class SearchFragment extends Fragment implements ClickCallback {
             openDeezer(hit);
             return kotlin.Unit.INSTANCE;
         });
-        bind.searchDeezerRecyclerView.setAdapter(deezerAdapter);
+        // Keep the vertical rows in the viewport's RecyclerView so that results below it are recycled.
+        list.setAdapter(new ConcatAdapter(suggestionsSection, resultsSkeleton, topSection,
+                artistSection, albumSection, songHeading, songHorizontalAdapter, lyricHeading,
+                lyricsSkeleton, lyricAdapter, emptySection, deezerSection, deezerAdapter));
+    }
+
+    private SectionAdapter heading(@StringRes int title) {
+        TextView view = (TextView) getLayoutInflater().inflate(R.layout.item_search_heading, bind.searchScrollView, false);
+        view.setText(title);
+        return new SectionAdapter(view);
+    }
+
+    private SectionAdapter rail(@StringRes int title, RecyclerView.Adapter<?> adapter) {
+        ItemSearchRailBinding rail = ItemSearchRailBinding.inflate(getLayoutInflater(), bind.searchScrollView, false);
+        rail.searchRailTitle.setText(title);
+        configureRail(rail.searchRailList, adapter);
+        return new SectionAdapter(rail.getRoot());
+    }
+
+    private void configureRail(RecyclerView list, RecyclerView.Adapter<?> adapter) {
+        list.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
+        list.setHasFixedSize(true);
+        list.setAdapter(adapter);
+        new CustomLinearSnapHelper().attachToRecyclerView(list);
     }
 
     /**
@@ -280,7 +311,7 @@ public class SearchFragment extends Fragment implements ClickCallback {
      */
     private void observeResults() {
         searchViewModel.getResults().observe(getViewLifecycleOwner(), ranked -> {
-            if (bind == null || ranked == null) return;
+            if (bind == null || ranked == null || !isQueryValid(searchViewModel.getQuery())) return;
 
             showResults(ranked);
         });
@@ -302,8 +333,8 @@ public class SearchFragment extends Fragment implements ClickCallback {
             if (bind == null) return;
 
             deezerArtistAdapter.setArtists(artists);
-            bind.searchDeezerArtistRecyclerView.scrollToPosition(0);
-            bind.searchDeezerArtistRecyclerView.setVisibility(artists.isEmpty() ? View.GONE : View.VISIBLE);
+            deezer.searchDeezerArtistRecyclerView.scrollToPosition(0);
+            deezer.searchDeezerArtistRecyclerView.setVisibility(artists.isEmpty() ? View.GONE : View.VISIBLE);
             showDeezer();
         });
 
@@ -330,9 +361,11 @@ public class SearchFragment extends Fragment implements ClickCallback {
             if (bind == null) return;
 
             String quota = DeemixQuota.describe(requireContext(), usage);
-            bind.searchDeezerQuota.setText(quota);
-            bind.searchDeezerQuota.setVisibility(quota.isEmpty() ? View.GONE : View.VISIBLE);
+            deezer.searchDeezerQuota.setText(quota);
+            deezer.searchDeezerQuota.setVisibility(quota.isEmpty() ? View.GONE : View.VISIBLE);
         });
+
+        searchViewModel.getRecentSearches().observe(getViewLifecycleOwner(), this::setRecentSuggestions);
     }
 
     private void initSearchInput() {
@@ -376,16 +409,17 @@ public class SearchFragment extends Fragment implements ClickCallback {
                 if (fillingQuery) return;
 
                 String query = charSequence.toString().trim();
+                if (query.equals(searchViewModel.getQuery())) return;
                 searchViewModel.setQuery(query);
+                searchViewModel.clearResults();
 
                 if (isQueryValid(query)) {
                     scheduleSearch(query);
                 } else {
                     cancelScheduledSearch();
-                    searchViewModel.clearResults();
+                    showSuggestions();
                     deezerViewModel.clear();
                     lyricViewModel.clear();
-                    setRecentSuggestions();
                 }
             }
 
@@ -429,15 +463,19 @@ public class SearchFragment extends Fragment implements ClickCallback {
             fillQuery(query);
             runSearch(query);
         } else {
-            setRecentSuggestions();
+            showSuggestions();
             focusInput();
         }
     }
 
     private void scheduleSearch(String query) {
         cancelScheduledSearch();
+        searchViewModel.previewLocalResults();
 
-        scheduledSearch = () -> runSearch(query);
+        scheduledSearch = () -> {
+            scheduledSearch = null;
+            runSearch(query);
+        };
         typingHandler.postDelayed(scheduledSearch, TYPING_PAUSE_MS);
     }
 
@@ -455,7 +493,7 @@ public class SearchFragment extends Fragment implements ClickCallback {
          * blanking the screen on every pause in typing reads as the search
          * breaking and recovering, over and over.
          */
-        if (bind.searchResultLayout.getVisibility() != View.VISIBLE) showLoading();
+        if (currentResults.isEmpty()) showLoading();
 
         searchViewModel.search(query);
         if (new TrackSearch(query).isSingleCharacter()) {
@@ -467,27 +505,20 @@ public class SearchFragment extends Fragment implements ClickCallback {
         }
     }
 
-    public void setRecentSuggestions() {
-        List<String> suggestions = searchViewModel.getRecentSearchSuggestion();
-
-        bind.searchSuggestionContainer.removeAllViews();
-
-        for (String suggestion : suggestions) {
+    private void setRecentSuggestions(List<String> recentSearches) {
+        suggestions.searchSuggestionContainer.removeAllViews();
+        for (String suggestion : recentSearches) {
             View view = inflateSuggestion(suggestion);
-
-            view.findViewById(R.id.search_suggestion_delete_icon).setOnClickListener(v -> {
-                searchViewModel.deleteRecentSearch(suggestion);
-                setRecentSuggestions();
-            });
-
-            bind.searchSuggestionContainer.addView(view);
+            view.findViewById(R.id.search_suggestion_delete_icon)
+                    .setOnClickListener(v -> searchViewModel.deleteRecentSearch(suggestion));
+            suggestions.searchSuggestionContainer.addView(view);
         }
 
-        showSuggestions(!suggestions.isEmpty());
+        suggestionsSection.show(!isQueryValid(searchViewModel.getQuery()) && !recentSearches.isEmpty());
     }
 
     private View inflateSuggestion(String suggestion) {
-        View view = LayoutInflater.from(bind.searchSuggestionContainer.getContext()).inflate(R.layout.item_search_suggestion, bind.searchSuggestionContainer, false);
+        View view = getLayoutInflater().inflate(R.layout.item_search_suggestion, suggestions.searchSuggestionContainer, false);
 
         ImageView leadingImageView = view.findViewById(R.id.search_suggestion_icon);
         TextView titleView = view.findViewById(R.id.search_suggestion_title);
@@ -520,26 +551,30 @@ public class SearchFragment extends Fragment implements ClickCallback {
 
     private void showResults(RankedResults ranked) {
         currentResults = ranked;
+        listedSongIds = new HashSet<>();
+        for (Child song : ranked.getSongs()) listedSongIds.add(song.getId());
 
         artistAdapter.setItems(ranked.getArtists());
         albumAdapter.setItems(ranked.getAlbums());
-        songHorizontalAdapter.setItems(ranked.getSongs());
+        songHorizontalAdapter.setUnfilteredItems(ranked.getSongs());
 
-        bind.searchArtistSector.setVisibility(ranked.getArtists().isEmpty() ? View.GONE : View.VISIBLE);
-        bind.searchAlbumSector.setVisibility(ranked.getAlbums().isEmpty() ? View.GONE : View.VISIBLE);
-        bind.searchSongSector.setVisibility(ranked.getSongs().isEmpty() ? View.GONE : View.VISIBLE);
+        artistSection.show(!ranked.getArtists().isEmpty());
+        albumSection.show(!ranked.getAlbums().isEmpty());
+        songHeading.show(!ranked.getSongs().isEmpty());
 
         bindTopResult(ranked.getTop());
 
-        boolean hasResults = !ranked.isEmpty();
-
         answered = true;
-        bind.searchSuggestionSector.setVisibility(View.GONE);
-        bind.searchResultLayout.setVisibility(hasResults ? View.VISIBLE : View.GONE);
-
+        suggestionsSection.show(false);
+        resultsSkeleton.hide();
         showLyrics();
+        showDeezer();
 
-        bind.searchScrollView.scrollTo(0, 0);
+        String query = searchViewModel.getQuery();
+        if (!query.equals(displayedQuery)) {
+            displayedQuery = query;
+            bind.searchScrollView.scrollToPosition(0);
+        }
     }
 
     /**
@@ -553,34 +588,21 @@ public class SearchFragment extends Fragment implements ClickCallback {
      * until the lyrics have answered too.
      */
     private void showLyrics() {
-        Set<String> listed = new HashSet<>();
-        for (Child song : currentResults.getSongs()) listed.add(song.getId());
-
         List<LyricMatch> fresh = new ArrayList<>();
-        for (LyricMatch match : lyricMatches) {
-            if (match.getSong() == null || !listed.contains(match.getSong().getId())) fresh.add(match);
+        boolean pending = answered && lyricViewModel.isPending();
+        if (answered && !pending) {
+            for (LyricMatch match : lyricMatches) {
+                if (match.getSong() == null || !listedSongIds.contains(match.getSong().getId())) fresh.add(match);
+            }
         }
 
         lyricAdapter.setMatches(fresh);
 
         boolean found = !fresh.isEmpty();
-        boolean pending = lyricViewModel.isPending();
-
-        if (!answered) {
-            bind.searchLyricsSector.setVisibility(View.GONE);
-            return;
-        }
-
-        if (pending) {
-            SkeletonView.startLoading(bind.searchLyricsSector, bind.searchLyricsSkeleton, bind.searchLyricsRecyclerView);
-        } else {
-            SkeletonView.finishLoading(bind.searchLyricsSector, bind.searchLyricsSkeleton, bind.searchLyricsRecyclerView, found);
-        }
-
-        bind.searchResultsSkeleton.setVisibility(View.GONE);
-        bind.searchEmptySector.setVisibility(currentResults.isEmpty() && !found && !pending ? View.VISIBLE : View.GONE);
-
-        showDeezer();
+        lyricHeading.show(found || pending);
+        if (pending) lyricsSkeleton.show();
+        else lyricsSkeleton.hide();
+        emptySection.show(answered && currentResults.isEmpty() && !found && !pending);
     }
 
     /** A library track found by its lyrics, played in the queue of the ones found with it. */
@@ -613,23 +635,20 @@ public class SearchFragment extends Fragment implements ClickCallback {
      * did not turn up still stays, with its tick.
      */
     private void showDeezer() {
-        Set<String> listed = new HashSet<>();
-        for (Child song : currentResults.getSongs()) listed.add(song.getId());
-
         List<DeezerHit> fresh = new ArrayList<>();
-        for (DeezerHit hit : deezerRows) {
-            String localId = hit.getLocalTrackId();
-            if (localId == null || !listed.contains(localId)) fresh.add(hit);
+        if (answered) {
+            for (DeezerHit hit : deezerRows) {
+                String localId = hit.getLocalTrackId();
+                if (localId == null || !listedSongIds.contains(localId)) fresh.add(hit);
+            }
         }
         deezerAdapter.setHits(fresh);
 
         boolean found = deezerArtistAdapter.getItemCount() > 0 || deezerAdapter.getItemCount() > 0;
-
         boolean loading = answered && !found && Boolean.TRUE.equals(deezerViewModel.getPending().getValue());
-        bind.searchDeezerArtistSkeleton.setVisibility(loading ? View.VISIBLE : View.GONE);
-        bind.searchDeezerRowsSkeleton.setVisibility(loading ? View.VISIBLE : View.GONE);
-        bind.searchDeezerRecyclerView.setVisibility(loading ? View.GONE : View.VISIBLE);
-        bind.searchDeezerSector.setVisibility(answered && (found || loading) ? View.VISIBLE : View.GONE);
+        deezer.searchDeezerArtistSkeleton.setVisibility(loading ? View.VISIBLE : View.GONE);
+        deezer.searchDeezerRowsSkeleton.setVisibility(loading ? View.VISIBLE : View.GONE);
+        deezerSection.show(answered && (found || loading));
     }
 
     private void playDeezerTrack(DeezerHit hit) {
@@ -658,17 +677,14 @@ public class SearchFragment extends Fragment implements ClickCallback {
     }
 
     private void bindTopResult(@Nullable RankedResults.TopResult top) {
-        if (top == null) {
-            bind.searchTopSector.setVisibility(View.GONE);
-            return;
-        }
+        topSection.show(top != null);
+        if (top == null) return;
 
-        bind.searchTopSector.setVisibility(View.VISIBLE);
-        bind.searchTopTitle.setText(top.getTitle());
+        topResult.searchTopTitle.setText(top.getTitle());
 
         String role = getString(roleLabel(top.getKind()));
         String credit = top.getSubtitle();
-        bind.searchTopSubtitle.setText(TextUtils.isEmpty(credit) ? role : getString(R.string.search_top_result_subtitle, role, credit));
+        topResult.searchTopSubtitle.setText(TextUtils.isEmpty(credit) ? role : getString(R.string.search_top_result_subtitle, role, credit));
 
         /*
          * DESIGN.md "Geometry Rhythm": an artist is a circle, everything else is
@@ -677,16 +693,16 @@ public class SearchFragment extends Fragment implements ClickCallback {
          */
         boolean isArtist = top.getKind() == RankedResults.TopResult.Kind.ARTIST;
 
-        bind.searchTopCover.setShapeAppearanceModel(isArtist
+        topResult.searchTopCover.setShapeAppearanceModel(isArtist
                 ? ShapeAppearanceModel.builder().setAllCornerSizes(new RelativeCornerSize(0.5f)).build()
                 : ShapeAppearanceModel.builder().setAllCornerSizes(getResources().getDimension(R.dimen.radius_image)).build());
 
         CustomGlideRequest.Builder
                 .from(requireContext(), top.getCoverArtId(), isArtist ? CustomGlideRequest.ResourceType.Artist : CustomGlideRequest.ResourceType.Album)
                 .build()
-                .into(bind.searchTopCover);
+                .into(topResult.searchTopCover);
 
-        bind.searchTopResult.setOnClickListener(view -> openTopResult(top));
+        topResult.searchTopResult.setOnClickListener(view -> openTopResult(top));
     }
 
     private int roleLabel(RankedResults.TopResult.Kind kind) {
@@ -741,32 +757,30 @@ public class SearchFragment extends Fragment implements ClickCallback {
         onMediaClick(bundle);
     }
 
-    /*
-     * The three states the surface under the field can be in. Only one of them
-     * is ever on screen, and every switch between them is a plain visibility
-     * change: the screen is not meant to move while the user reads it.
-     */
-    private void showSuggestions(boolean hasSuggestions) {
+    private void showSuggestions() {
         currentResults = RankedResults.empty();
+        displayedQuery = null;
+        listedSongIds = Collections.emptySet();
         answered = false;
 
-        bind.searchResultsSkeleton.setVisibility(View.GONE);
-        bind.searchSuggestionSector.setVisibility(hasSuggestions ? View.VISIBLE : View.GONE);
-        bind.searchResultLayout.setVisibility(View.GONE);
-        bind.searchEmptySector.setVisibility(View.GONE);
-        bind.searchDeezerSector.setVisibility(View.GONE);
-        bind.searchLyricsSector.setVisibility(View.GONE);
+        resultsSkeleton.hide();
+        suggestionsSection.show(suggestions.searchSuggestionContainer.getChildCount() > 0);
+        topSection.show(false);
+        artistSection.show(false);
+        albumSection.show(false);
+        songHeading.show(false);
+        songHorizontalAdapter.setUnfilteredItems(Collections.emptyList());
+        showLyrics();
+        showDeezer();
     }
 
     private void showLoading() {
         answered = false;
 
-        bind.searchResultsSkeleton.setVisibility(View.VISIBLE);
-        bind.searchSuggestionSector.setVisibility(View.GONE);
-        bind.searchResultLayout.setVisibility(View.GONE);
-        bind.searchEmptySector.setVisibility(View.GONE);
-        bind.searchDeezerSector.setVisibility(View.GONE);
-        bind.searchLyricsSector.setVisibility(View.GONE);
+        suggestionsSection.show(false);
+        resultsSkeleton.show();
+        showLyrics();
+        showDeezer();
     }
 
     private void fillQuery(String query) {
@@ -813,6 +827,55 @@ public class SearchFragment extends Fragment implements ClickCallback {
 
     private void releaseMediaBrowser() {
         MediaBrowser.releaseFuture(mediaBrowserListenableFuture);
+    }
+
+
+    /** A fixed piece of the scrolling surface, such as a heading or horizontal rail. */
+    private static final class SectionAdapter extends RecyclerView.Adapter<SectionAdapter.Holder> {
+        private final View section;
+        private boolean visible;
+
+        SectionAdapter(View section) {
+            this.section = section;
+        }
+
+        void show(boolean visible) {
+            if (this.visible == visible) return;
+            this.visible = visible;
+            if (visible) notifyItemInserted(0);
+            else notifyItemRemoved(0);
+        }
+
+        @Override
+        public int getItemCount() {
+            return visible ? 1 : 0;
+        }
+
+        @NonNull
+        @Override
+        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            FrameLayout container = new FrameLayout(parent.getContext());
+            container.setLayoutParams(new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return new Holder(container);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull Holder holder, int position) {
+            FrameLayout container = (FrameLayout) holder.itemView;
+            if (section.getParent() == container) return;
+            if (section.getParent() instanceof ViewGroup) {
+                ((ViewGroup) section.getParent()).removeView(section);
+            }
+            container.addView(section, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        private static final class Holder extends RecyclerView.ViewHolder {
+            Holder(View itemView) {
+                super(itemView);
+            }
+        }
     }
 
     @Override

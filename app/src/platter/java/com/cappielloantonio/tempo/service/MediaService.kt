@@ -19,6 +19,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -35,13 +36,11 @@ import com.cappielloantonio.tempo.ui.activity.MainActivity
 import com.cappielloantonio.tempo.util.Constants
 import com.cappielloantonio.tempo.util.DownloadUtil
 import com.cappielloantonio.tempo.util.FavoriteState
+import com.cappielloantonio.tempo.util.Flavors
 import com.cappielloantonio.tempo.util.NetworkUtil
 import com.cappielloantonio.tempo.util.Preferences
 import com.cappielloantonio.tempo.util.ReplayGainUtil
 import com.cappielloantonio.tempo.wave.WaveController
-import com.google.android.gms.cast.framework.CastContext
-import com.google.android.gms.common.ConnectionResult
-import com.google.android.gms.common.GoogleApiAvailability
 
 @UnstableApi
 class MediaService : MediaLibraryService(), SessionAvailabilityListener {
@@ -50,6 +49,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
     private lateinit var player: ExoPlayer
     private lateinit var localSessionPlayer: AutoMixSessionPlayer
     private lateinit var castPlayer: CastPlayer
+    private var destroyed = false
     private lateinit var mediaLibrarySession: MediaLibrarySession
     private lateinit var librarySessionCallback: MediaLibrarySessionCallback
     private lateinit var scrobbleTracker: ScrobbleTracker
@@ -86,17 +86,13 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
 
         initializeRepository()
         initializePlayer()
-        initializeCastPlayer()
         initializeMediaLibrarySession()
         initializePlayerListener()
         App.getInstance().preferences.registerOnSharedPreferenceChangeListener(replayGainModeListener)
         FavoriteState.changes().observeForever(favoriteObserver)
         PendingScrobbles.flush()
 
-        setPlayer(
-                null,
-                if (this::castPlayer.isInitialized && castPlayer.isCastSessionAvailable) castPlayer else player
-        )
+        initializeCastPlayer()
     }
 
     override fun onGetSession(controllerInfo: ControllerInfo): MediaLibrarySession {
@@ -130,6 +126,7 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
     }
 
     override fun onDestroy() {
+        destroyed = true
         releasePlayer()
         super.onDestroy()
     }
@@ -168,12 +165,12 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
             .build()
 
     private fun initializeCastPlayer() {
-        if (GoogleApiAvailability.getInstance()
-                        .isGooglePlayServicesAvailable(this) == ConnectionResult.SUCCESS
-        ) {
-            castPlayer = CastPlayer(CastContext.getSharedInstance(this))
+        Flavors.getCastContext(this)?.addOnSuccessListener { context ->
+            if (destroyed) return@addOnSuccessListener
+            castPlayer = CastPlayer(context)
             applySpeedByMediaType(castPlayer)
             castPlayer.setSessionAvailabilityListener(this)
+            if (castPlayer.isCastSessionAvailable) onCastSessionAvailable()
         }
     }
 
@@ -459,7 +456,9 @@ class MediaService : MediaLibraryService(), SessionAvailabilityListener {
             .setEnableAudioTrackPlaybackParams(true)
 
     private fun getMediaSourceFactory() =
-            DefaultMediaSourceFactory(this).setDataSourceFactory(DownloadUtil.getDataSourceFactory(this))
+            DefaultMediaSourceFactory(this).setDataSourceFactory(DataSource.Factory {
+                DownloadUtil.getDataSourceFactory(applicationContext).createDataSource()
+            })
 
     override fun onCastSessionAvailable() {
         if (::crossfader.isInitialized) crossfader.refresh()

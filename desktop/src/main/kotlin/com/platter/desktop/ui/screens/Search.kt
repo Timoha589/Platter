@@ -67,18 +67,26 @@ import com.platter.desktop.ui.TrackSectionSkeleton
 import com.platter.desktop.ui.rememberLoader
 import com.platter.desktop.wave.WaveLyrics
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** How many songs sit beside the top result before "Show all". */
 private const val SONGS_AT_FIRST = 4
+private const val SEARCH_TYPING_PAUSE_MS = 250L
 
 @Composable
 fun SearchScreen(app: AppController) {
     val client = app.client ?: return
-    // Wait for a pause in typing before asking the server.
-    var query by remember { mutableStateOf(app.searchQuery.trim()) }
-    LaunchedEffect(app.searchQuery) {
-        delay(250)
-        query = app.searchQuery.trim()
+    val typed = app.searchQuery.trim()
+    val revision = app.trackIndexRevision
+    var settledQuery by remember(client) { mutableStateOf(typed) }
+    var preview by remember(client, typed, revision) { mutableStateOf<RankedResults?>(null) }
+    LaunchedEffect(client, typed) {
+        delay(SEARCH_TYPING_PAUSE_MS)
+        settledQuery = typed
+    }
+    LaunchedEffect(client, typed, revision) {
+        if (typed.isNotEmpty() && typed != settledQuery) preview = app.previewSearch(typed)
     }
     // Names and starred ids are fetched ahead, so the first keystrokes do not wait for them.
     LaunchedEffect(client) { app.prepareSearch() }
@@ -87,31 +95,36 @@ fun SearchScreen(app: AppController) {
         onDispose { if (app.screen is Screen.Album || app.screen is Screen.Artist) app.commitSearch(app.searchQuery) }
     }
 
+    val query = if (typed.isEmpty() || preview != null) typed else settledQuery
     if (query.isEmpty()) {
         Recent(app)
         return
     }
-    key(client, query) { SearchResults(app, client, query) }
+    key(client, query) { SearchResults(app, client, query, preview, fetch = query == settledQuery) }
 }
 
 @Composable
-private fun SearchResults(app: AppController, client: SubsonicClient, query: String) {
+private fun SearchResults(app: AppController, client: SubsonicClient, query: String, preview: RankedResults?, fetch: Boolean) {
     val singleCharacter = remember(query) { TrackSearch(query).isSingleCharacter }
 
     val searchKey = Triple(client, query, app.trackIndexRevision)
     var cached by remember(searchKey) { mutableStateOf<RankedResults?>(null) }
-    val loader = rememberLoader(searchKey) { app.search(query) { cached = it } }
-    val visible = cached?.let { if (loader.state is Load.Ready) loader else Loader(Load.Ready(it), loader.retry) } ?: loader
-    val player by app.player.state.collectAsState()
+    val loader = if (fetch) rememberLoader(searchKey) { app.search(query) { cached = it } } else null
+    val partial = cached ?: preview
+    val visible = if (partial != null && loader?.state !is Load.Ready) {
+        Loader(Load.Ready(partial), loader?.retry ?: {})
+    } else checkNotNull(loader)
+    val currentTrack = remember(app.player) { app.player.state.map { it.current?.id }.distinctUntilChanged() }
+    val currentId by currentTrack.collectAsState(app.player.state.value.current?.id)
 
-    val lyrics: Load<WaveLyrics?> = if (!singleCharacter && app.waveAvailable) {
+    val lyrics: Load<WaveLyrics?> = if (fetch && !singleCharacter && app.waveAvailable) {
         rememberLoader(query) { app.searchLyrics(query) }.state
     } else Load.Ready(null)
     val lyricHits = (lyrics as? Load.Ready)?.value
     val lyricMatches = lyricHits?.results.orEmpty().filter { it.song?.id != null }
 
     var deezerStarted by remember { mutableStateOf(false) }
-    val external: Load<DeezerHits?> = if (!singleCharacter) {
+    val external: Load<DeezerHits?> = if (fetch && !singleCharacter) {
         rememberLoader(query) { app.deezerSearch(query) { deezerStarted = true } }.state
     } else Load.Ready(null)
     val deezer = (external as? Load.Ready)?.value
@@ -129,7 +142,6 @@ private fun SearchResults(app: AppController, client: SubsonicClient, query: Str
             }
             return@LoadView
         }
-        val currentId = player.current?.id
         Column(Modifier.fillMaxSize().verticalScroll(rememberPageScrollState("results")).padding(bottom = PlatterSpacing.Section)) {
             TopAndSongs(app, result, currentId, query)
 

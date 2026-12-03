@@ -5,9 +5,11 @@ import com.platter.desktop.api.Song
 import com.platter.search.TrackSearch
 import com.platter.search.TrackIndex
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 
 /** Where a search goes: the server's `search3`, or a stand-in in tests. */
@@ -28,7 +30,7 @@ class SearchEngine(
         { _, _ -> emptyList() },
 ) {
     /** Throws when every request failed (the server is down), so the screen can say so rather than "no results". */
-    suspend fun search(query: String, onLocal: ((RankedResults) -> Unit)? = null): RankedResults {
+    suspend fun search(query: String, onPreview: ((RankedResults) -> Unit)? = null): RankedResults {
         val variants = QueryVariants.of(query)
         if (variants.isEmpty()) return RankedResults.Empty
 
@@ -36,12 +38,21 @@ class SearchEngine(
         val local = variants.flatMapIndexed { index, variant ->
             localTracks(variant.text, index == 0 && trackSearch.allowsCorrections())
         }
-        if (local.isNotEmpty() && onLocal != null) {
-            onLocal(SearchRanker.rank(variants, emptyList(), LibrarySignals.Empty, localTracks = local))
+        if (local.isNotEmpty() && onPreview != null) {
+            onPreview(withContext(Dispatchers.Default) {
+                SearchRanker.rank(variants, emptyList(), LibrarySignals.Empty, localTracks = local)
+            })
         }
-        val results = fetch(variants, expandTracks = true, requireResponse = local.isEmpty())
+        val results = fetch(variants, expandTracks = true, requireResponse = local.isEmpty()) { first ->
+            if (onPreview != null) {
+                val preview = withContext(Dispatchers.Default) {
+                    SearchRanker.rank(variants, listOf(first), LibrarySignals.Empty, localTracks = local)
+                }
+                if (!preview.isEmpty) onPreview(preview)
+            }
+        }
         val signals = signals()
-        val ranked = SearchRanker.rank(variants, results, signals, localTracks = local)
+        val ranked = withContext(Dispatchers.Default) { SearchRanker.rank(variants, results, signals, localTracks = local) }
         if (ranked.hasStrongMatch || !trackSearch.allowsCorrections() || results.all { it == null }) return ranked
 
         val tried = variants.map { it.text.lowercase() }.toSet()
@@ -52,16 +63,23 @@ class SearchEngine(
         // approximations, and only the original can tell which result is nearest to what was meant.
         val retry = fetch(guesses, expandTracks = false, requireResponse = false)
         if (retry.all { it == null }) return ranked
-        return SearchRanker.rank(variants + guesses, results + retry, signals, query, local)
+        return withContext(Dispatchers.Default) { SearchRanker.rank(variants + guesses, results + retry, signals, query, local) }
     }
 
-    private suspend fun fetch(variants: List<QueryVariants.Variant>, expandTracks: Boolean, requireResponse: Boolean): List<SearchResult?> {
+    private suspend fun fetch(
+        variants: List<QueryVariants.Variant>, expandTracks: Boolean, requireResponse: Boolean,
+        onFirstPage: (suspend (SearchResult) -> Unit)? = null,
+    ): List<SearchResult?> {
         val results = coroutineScope {
             variants.mapIndexed { index, variant ->
                 async {
                     try {
                         val result = source.search(variant.text)
-                        if (index == 0 && expandTracks) addPhraseMatches(variant.text, result)
+                        if (index == 0 && expandTracks) {
+                            val phrase = phraseFor(variant.text, result)
+                            if (phrase != null || variants.size > 1) onFirstPage?.invoke(result)
+                            if (phrase != null) addPhraseMatches(variant.text, phrase, result)
+                        }
                         Result.success(result)
                     } catch (e: CancellationException) {
                         throw e
@@ -75,12 +93,17 @@ class SearchEngine(
         return results.map { it.getOrNull() }
     }
 
-    private suspend fun addPhraseMatches(query: String, result: SearchResult) {
-        val fetch = songPage ?: return
+    private fun phraseFor(query: String, result: SearchResult): String? {
+        if (songPage == null) return null
         val first = result.songs.orEmpty()
         val trackSearch = TrackSearch(query)
         val exact = first.any { trackSearch.match(it.title, it.artistLine(), it.artist) > 0 }
-        val phrase = trackSearch.phrase(first.size, exact) ?: return
+        return trackSearch.phrase(first.size, exact)
+    }
+
+    private suspend fun addPhraseMatches(query: String, phrase: String, result: SearchResult) {
+        val fetch = checkNotNull(songPage)
+        val first = result.songs.orEmpty()
         val songs = first.toMutableList()
         var offset = if (phrase == query) first.size else 0
         while (offset < TrackSearch.MAX_SONGS_PER_PHRASE) {

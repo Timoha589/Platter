@@ -85,6 +85,14 @@ class LyricsIntroDotsView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun stopAnimation() {
+        remaining = 0L
+        playing = false
+        amplitude = 0f
+        shownDigit = 0
+        lastFrame = 0L
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val dots = 2 * radius + 2 * hop
         val digit = digitPaint.fontMetrics.let { it.descent - it.ascent }

@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.withContext
 import java.awt.GraphicsEnvironment
 import java.awt.Rectangle
 
@@ -55,7 +56,8 @@ fun main() {
 
 @OptIn(FlowPreview::class)
 private fun runApp() = application {
-    val app = remember { AppController(SettingsStore(), CoroutineScope(SupervisorJob() + Dispatchers.Main)).also { it.startRemoteControl() } }
+    val app = remember { AppController(SettingsStore(), CoroutineScope(SupervisorJob() + Dispatchers.Main)) }
+    LaunchedEffect(app) { withContext(Dispatchers.IO) { app.startRemoteControl() } }
     val window = remember {
         // The window opens where and as big as it was left; a place that is no longer on any screen (a monitor unplugged) is dropped.
         val saved = app.savedWindow
@@ -116,7 +118,7 @@ private fun runApp() = application {
             val ownWindow = this@Window.window
             app.focusedEditor.windowMatches = { isForegroundWindow(ownWindow, it) }
             tintTitleBar(ownWindow)
-            this@Window.window.iconImages = windowIcons()
+            ownWindow.iconImages = withContext(Dispatchers.IO) { windowIcons() }
         }
         PlatterTheme {
             androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(PlatterColors.Black)) {

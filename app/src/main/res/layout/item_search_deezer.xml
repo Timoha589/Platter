@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/search_deezer_sector"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingBottom="@dimen/section_bottom">
+
+    <TextView
+        style="@style/TitleLarge"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="@dimen/content_gutter"
+        android:paddingTop="@dimen/section_header_top"
+        android:paddingEnd="@dimen/content_gutter"
+        android:text="@string/search_title_deezer" />
+
+    <TextView
+        android:id="@+id/search_deezer_quota"
+        style="@style/LabelSmall"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="@dimen/content_gutter"
+        android:paddingTop="@dimen/spacing_4"
+        android:paddingEnd="@dimen/content_gutter"
+        android:visibility="gone" />
+
+    <com.cappielloantonio.tempo.helper.view.SkeletonView
+        android:id="@+id/search_deezer_artist_skeleton"
+        style="@style/Widget.Platter.Skeleton.Rail"
+        android:layout_marginTop="@dimen/section_header_bottom"
+        android:paddingBottom="@dimen/spacing_8"
+        android:visibility="gone"
+        app:skeletonCount="3"
+        app:skeletonItem="@layout/skeleton_item_rail_circle" />
+
+    <com.cappielloantonio.tempo.helper.view.SkeletonView
+        android:id="@+id/search_deezer_rows_skeleton"
+        style="@style/Widget.Platter.Skeleton.List"
+        android:layout_marginTop="@dimen/spacing_8"
+        android:paddingBottom="@dimen/spacing_8"
+        android:visibility="gone"
+        app:skeletonCount="3"
+        app:skeletonItem="@layout/skeleton_item_row" />
+
+    <!--  Artists: the same rail as the library's artists above  -->
+    <com.cappielloantonio.tempo.helper.recyclerview.ContentRecyclerView
+        android:id="@+id/search_deezer_artist_recycler_view"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/section_header_bottom"
+        android:clipToPadding="false"
+        android:paddingStart="@dimen/content_gutter"
+        android:paddingEnd="@dimen/rail_end_padding"
+        android:paddingBottom="@dimen/spacing_8"
+        android:visibility="gone" />
+
+</LinearLayout>

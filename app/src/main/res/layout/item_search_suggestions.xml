@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/search_suggestion_sector"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/search_suggestion_header"
+        style="@style/TitleLarge"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="@dimen/content_gutter"
+        android:paddingTop="@dimen/section_header_top"
+        android:paddingEnd="@dimen/content_gutter"
+        android:paddingBottom="@dimen/spacing_4"
+        android:text="@string/search_title_recent" />
+
+    <LinearLayout
+        android:id="@+id/search_suggestion_container"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical" />
+</LinearLayout>

@@ -197,14 +197,20 @@ public class SongHorizontalAdapter extends RecyclerView.Adapter<SongHorizontalAd
         notifyDataSetChanged();
     }
 
+    /** Updates a search list whose results have already been filtered and ranked. */
+    public void setUnfilteredItems(List<Child> items) {
+        if (songs.equals(items)) return;
+        int previousSize = songs.size();
+        songs = new ArrayList<>(items);
+        songsFull = songs;
+        notifyItemRangeChanged(0, Math.min(previousSize, songs.size()));
+        if (songs.size() > previousSize) notifyItemRangeInserted(previousSize, songs.size() - previousSize);
+        else if (songs.size() < previousSize) notifyItemRangeRemoved(songs.size(), previousSize - songs.size());
+    }
+
     public void setBadges(Map<String, Integer> badges) {
         this.badges = badges != null ? badges : Collections.emptyMap();
         notifyDataSetChanged();
-    }
-
-    @Override
-    public int getItemViewType(int position) {
-        return position;
     }
 
     @Override
@@ -239,16 +245,20 @@ public class SongHorizontalAdapter extends RecyclerView.Adapter<SongHorizontalAd
         }
 
         public void onClick() {
+            int position = getBindingAdapterPosition();
+            if (position == RecyclerView.NO_POSITION) return;
             Bundle bundle = new Bundle();
-            bundle.putParcelableArrayList(Constants.TRACKS_OBJECT, new ArrayList<>(MusicUtil.limitPlayableMedia(songs, getBindingAdapterPosition())));
-            bundle.putInt(Constants.ITEM_POSITION, MusicUtil.getPlayableMediaPosition(songs, getBindingAdapterPosition()));
+            bundle.putParcelableArrayList(Constants.TRACKS_OBJECT, new ArrayList<>(MusicUtil.limitPlayableMedia(songs, position)));
+            bundle.putInt(Constants.ITEM_POSITION, MusicUtil.getPlayableMediaPosition(songs, position));
 
             click.onMediaClick(bundle);
         }
 
         private boolean onLongClick() {
+            int position = getBindingAdapterPosition();
+            if (position == RecyclerView.NO_POSITION) return false;
             Bundle bundle = new Bundle();
-            bundle.putParcelable(Constants.TRACK_OBJECT, songs.get(getBindingAdapterPosition()));
+            bundle.putParcelable(Constants.TRACK_OBJECT, songs.get(position));
 
             click.onMediaLongClick(bundle);
 

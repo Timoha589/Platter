@@ -36,19 +36,23 @@ class LyricMatchAdapter(
     private var previewState = DeezerPreviewPlayer.State.STOPPED
 
     fun setMatches(matches: List<LyricMatch>) {
+        if (this.matches == matches) return
+        val previousSize = itemCount
         this.matches = matches
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, minOf(previousSize, itemCount))
+        if (itemCount > previousSize) notifyItemRangeInserted(previousSize, itemCount - previousSize)
+        if (itemCount < previousSize) notifyItemRangeRemoved(itemCount, previousSize - itemCount)
     }
 
     fun setStates(states: Map<String, DeezerHit.State>) {
         this.states = states
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, itemCount)
     }
 
     fun setPreview(key: String?, state: DeezerPreviewPlayer.State) {
         previewKey = key
         previewState = state
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, itemCount)
     }
 
     /** The rows as shown, for building a queue out of them. */

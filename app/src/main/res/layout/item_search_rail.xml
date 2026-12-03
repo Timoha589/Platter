@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingBottom="@dimen/section_bottom">
+
+    <TextView
+        android:id="@+id/search_rail_title"
+        style="@style/TitleLarge"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="@dimen/content_gutter"
+        android:paddingTop="@dimen/section_header_top"
+        android:paddingEnd="@dimen/content_gutter"
+        android:paddingBottom="@dimen/section_header_bottom" />
+
+    <com.cappielloantonio.tempo.helper.recyclerview.ContentRecyclerView
+        android:id="@+id/search_rail_list"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipToPadding="false"
+        android:paddingStart="@dimen/content_gutter"
+        android:paddingEnd="@dimen/rail_end_padding"
+        android:paddingBottom="@dimen/spacing_8" />
+</LinearLayout>

@@ -16,7 +16,10 @@ import androidx.media3.common.util.UnstableApi;
 import com.cappielloantonio.tempo.R;
 import com.cappielloantonio.tempo.databinding.FragmentToolbarBinding;
 import com.cappielloantonio.tempo.ui.activity.MainActivity;
+import com.cappielloantonio.tempo.util.Flavors;
 import com.google.android.gms.cast.framework.CastButtonFactory;
+import com.google.android.gms.cast.framework.CastContext;
+import com.google.android.gms.tasks.Task;
 
 @UnstableApi
 public class ToolbarFragment extends Fragment {
@@ -39,7 +42,15 @@ public class ToolbarFragment extends Fragment {
     public void onCreateOptionsMenu(@NonNull Menu menu, @NonNull MenuInflater inflater) {
         super.onCreateOptionsMenu(menu, inflater);
         inflater.inflate(R.menu.main_page_menu, menu);
-        CastButtonFactory.setUpMediaRouteButton(requireContext(), menu, R.id.media_route_menu_item);
+        MenuItem castButton = menu.findItem(R.id.media_route_menu_item);
+        Task<CastContext> cast = Flavors.getCastContext(requireContext());
+        if (cast != null) {
+            cast.addOnSuccessListener(context -> {
+                if (getView() != null && menu.findItem(R.id.media_route_menu_item) == castButton) {
+                    CastButtonFactory.setUpMediaRouteButton(requireContext(), menu, R.id.media_route_menu_item);
+                }
+            });
+        }
     }
 
     @Override

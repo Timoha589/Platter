@@ -343,6 +343,7 @@ class SearchEngineTest {
         val original = song("original", "La La La", "Naughty Boy/Sam Smith")
         val remixes = (1..19).map { song("remix-$it", "La La La (Remix $it)") }
         val offsets = ArrayList<Int>()
+        var firstPage: RankedResults? = null
         val result = SearchEngine(
             source = { q -> SearchResult().apply { if (q == "La la la") songs = listOf(namesake) + remixes } },
             signals = { LibrarySignals.Empty },
@@ -350,10 +351,12 @@ class SearchEngineTest {
             songPage = { query, size, offset ->
                 assertEquals("\"La la la\"", query)
                 assertEquals(20, size)
+                assertEquals("namesake", firstPage?.songs?.firstOrNull()?.id)
+                assertTrue(firstPage?.songs?.none { it.id == "original" } == true)
                 offsets += offset
                 if (offset == 0) listOf(namesake) + remixes else listOf(original)
             },
-        ).search("La la la")
+        ).search("La la la") { firstPage = it }
         assertEquals(listOf(0, 20), offsets)
         assertEquals(listOf("namesake", "original"), result.songs.take(2).map { it.id })
         assertEquals(21, result.songs.size)
