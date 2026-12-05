@@ -2,7 +2,9 @@
 
 package com.platter.desktop
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -10,7 +12,9 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onRoot
@@ -30,9 +34,11 @@ import com.platter.desktop.api.Credentials
 import com.platter.desktop.api.Song
 import com.platter.desktop.data.SettingsStore
 import com.platter.desktop.deemix.DeezerHit
+import com.platter.desktop.ui.DialogHost
 import com.platter.desktop.ui.PlatterColors
 import com.platter.desktop.ui.PlatterTheme
 import com.platter.desktop.ui.Shell
+import com.platter.desktop.ui.dialogAnimationsEnabled
 import com.platter.desktop.ui.screens.LoginScreen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -97,6 +103,66 @@ class ScreenshotTest {
         assertTrue(file.length() > 2_000, "$name rendered something")
         for (i in 1 until roots.fetchSemanticsNodes().size) {
             ImageIO.write(roots[i].captureToImage().toAwtImage(), "png", File(outDir, "$name-popup$i.png"))
+        }
+    }
+
+    @Test
+    fun `dialogs fade in and out while replacement keeps the backdrop dimmed`() {
+        runDesktopComposeUiTest(800, 500) {
+            val app = app(null, "dialog-motion")
+            val animate = dialogAnimationsEnabled()
+            stopClock()
+            setContent { PlatterTheme { Box(Modifier.fillMaxSize().background(Color.White)) { DialogHost(app) } } }
+            fun capture(name: String) = onRoot().captureToImage().also {
+                ImageIO.write(it.toAwtImage(), "png", File(outDir, "dialog-motion-$name.png"))
+            }.toPixelMap()
+
+            try {
+                runOnIdle { app.dialog = AppDialog.AddToPlaylist(listOf(Song().apply { title = "Track" })) }
+                mainClock.advanceTimeBy(64)
+                val entering = capture("entering")
+                mainClock.advanceTimeBy(180)
+                val opened = capture("open")
+                val backdrop = opened[16, 16].red
+                assertTrue(backdrop in 0.39f..0.41f)
+                if (animate) {
+                    assertTrue(entering[16, 16].red > backdrop && entering[16, 16].red < 1f)
+                    assertTrue(entering[400, 302].red > opened[400, 302].red, "The card fades in with the backdrop")
+                } else {
+                    assertEquals(backdrop, entering[16, 16].red)
+                    assertEquals(opened[400, 302], entering[400, 302])
+                }
+
+                onNodeWithText("New playlist").performClick()
+                mainClock.advanceTimeByFrame()
+                assertEquals(backdrop, capture("replacement")[16, 16].red)
+                mainClock.advanceTimeBy(200)
+                onNodeWithText("Playlist name").assertIsDisplayed()
+
+                val beforeClose = capture("before-close")
+                onNodeWithText("Cancel").performClick()
+                mainClock.advanceTimeBy(128)
+                val leaving = capture("leaving")
+                if (animate) {
+                    assertTrue(leaving[16, 16].red > backdrop && leaving[16, 16].red < 1f)
+                    assertTrue(leaving[400, 302].red > beforeClose[400, 302].red, "The card fades out with the backdrop")
+                } else {
+                    assertEquals(1f, leaving[16, 16].red)
+                }
+                mainClock.advanceTimeBy(120)
+                assertEquals(Color.White, capture("closed")[400, 302])
+
+                runOnIdle { app.dialog = AppDialog.Equalizer }
+                mainClock.advanceTimeBy(224)
+                onRoot().performMouseInput { click(Offset(20f, 20f)) }
+                assertEquals(null, app.dialog)
+                mainClock.advanceTimeBy(80)
+                runOnIdle { app.dialog = AppDialog.NewPlaylist(emptyList()) }
+                mainClock.advanceTimeBy(224)
+                onNodeWithText("Playlist name").assertIsDisplayed()
+            } finally {
+                app.shutdown()
+            }
         }
     }
 

@@ -98,19 +98,17 @@ private fun runApp() = application {
         },
         title = "Platter",
         state = window,
-        // Space plays and pauses, unless a text field has taken the key first; Escape closes a dialog.
+        // A dialog over the full player gets Escape before the player underneath it.
+        onPreviewKeyEvent = { event ->
+            val dismiss = event.type == KeyEventType.KeyDown && event.key == Key.Escape && app.dialog != null
+            if (dismiss) app.dialog = null
+            dismiss
+        },
+        // Space plays and pauses, unless a text field has taken the key first.
         onKeyEvent = { event ->
-            when {
-                event.type == KeyEventType.KeyDown && event.key == Key.Escape && app.dialog != null -> {
-                    app.dialog = null
-                    true
-                }
-                event.type == KeyEventType.KeyDown && event.key == Key.Spacebar && app.client != null -> {
-                    app.player.toggle()
-                    true
-                }
-                else -> false
-            }
+            val toggle = event.type == KeyEventType.KeyDown && event.key == Key.Spacebar && app.client != null
+            if (toggle) app.player.toggle()
+            toggle
         },
     ) {
         // The title bar takes the colour of the app, once the window is there to be painted.

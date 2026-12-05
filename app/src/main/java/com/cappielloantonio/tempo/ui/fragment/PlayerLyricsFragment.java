@@ -20,6 +20,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.LinearInterpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.TextView;
 
@@ -67,6 +68,7 @@ public class PlayerLyricsFragment extends Fragment {
     private MediaBrowser mediaBrowser;
     private boolean fullPlayerVisible;
     private boolean resetScrollOnRender;
+    private boolean lineStylesNeedRefresh;
 
     /*
      * One ticker for the life of the view.
@@ -82,7 +84,17 @@ public class PlayerLyricsFragment extends Fragment {
     private final Handler syncLyricsHandler = new Handler(Looper.getMainLooper());
     private boolean syncLyricsTicking;
 
-    private final Runnable syncLyricsRunnable = () -> runSyncTick(true);
+    private final Runnable syncLyricsRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!syncLyricsTicking || bind == null) return;
+
+            long untilNext = displaySyncedLyrics();
+
+            if (untilNext == NEXT_FRAME) bind.getRoot().postOnAnimation(this);
+            else syncLyricsHandler.postDelayed(this, Math.max(MIN_TICK, Math.min(SYNC_TICK, untilNext)));
+        }
+    };
 
     private static final long SYNC_TICK = 250;
     private static final long MIN_TICK = 16;
@@ -120,8 +132,8 @@ public class PlayerLyricsFragment extends Fragment {
 
         if (bind == null) return;
 
-        applyLineStyles(true);
-        followActiveLine(true);
+        applyLineStyles();
+        followActiveLine();
     };
 
     /*
@@ -141,9 +153,17 @@ public class PlayerLyricsFragment extends Fragment {
     /** The sung line rests this far down the view, not in the middle: what is coming matters more than what has gone. */
     private static final float ANCHOR = 0.26f;
 
+    /**
+     * A change of line moves every line up together, the ones under the new
+     * line a little behind their upper neighbour, so the column pours into place
+     * instead of sliding as one board.
+     */
     private static final long MOVE_DURATION = 700;
-    private static final int BLUR_ANIMATION_REACH = 12;
+    private static final long STAGGER = 85;
+    private static final int STAGGER_LINES = 7;
+    private static final int MOVE_REACH = 12;
     private static final PathInterpolator SETTLE = new PathInterpolator(0.3f, 0f, 0.15f, 1f);
+
     private ValueAnimator columnMove;
 
     /** What each line is doing right now, parallel to {@link #lineViews}. */
@@ -161,7 +181,7 @@ public class PlayerLyricsFragment extends Fragment {
 
     private final List<LineState> lineStates = new ArrayList<>();
 
-    /** The first placement of the column is a jump; nearby changes after it glide. */
+    /** The first placement of the column is a jump; nearby changes after it cascade. */
     private boolean placed;
 
     private final List<TextView> lineViews = new ArrayList<>();
@@ -298,8 +318,8 @@ public class PlayerLyricsFragment extends Fragment {
 
         if (!browsing) {
             browsing = true;
-            stopColumnMove();
-            applyLineStyles(true);
+            clearColumnMove();
+            applyLineStyles();
         }
 
         syncLyricsHandler.postDelayed(endBrowsing, AUTO_SCROLL_HOLD);
@@ -327,7 +347,7 @@ public class PlayerLyricsFragment extends Fragment {
 
         for (int index = 0; index < lineViews.size(); index++) {
             View lineView = lineViews.get(index);
-            int centre = columnTop + lineView.getTop() + lineView.getHeight() / 2;
+            int centre = columnTop + Math.round(lineView.getY()) + lineView.getHeight() / 2;
             int distance = Math.abs(contentY - centre);
 
             if (distance < nearestDistance) {
@@ -360,10 +380,10 @@ public class PlayerLyricsFragment extends Fragment {
         // The highlight is the answer to the tap, and waiting a quarter second
         // for the ticker to notice would read as the tap having missed.
         if (index == activeLineIndex) {
-            applyLineStyles(true);
-            if (wasBrowsing) followActiveLine(true);
+            applyLineStyles();
+            if (wasBrowsing) followActiveLine();
         } else {
-            setActiveLine(index, true);
+            setActiveLine(index);
         }
     }
 
@@ -375,8 +395,8 @@ public class PlayerLyricsFragment extends Fragment {
         if (syncLyricsTicking) return;
 
         syncLyricsTicking = true;
+        syncLyricsHandler.post(syncLyricsRunnable);
         requestFullRefreshRate(true);
-        runSyncTick(false);
     }
 
     private void stopSyncTicker() {
@@ -388,15 +408,8 @@ public class PlayerLyricsFragment extends Fragment {
         requestFullRefreshRate(false);
     }
 
-    private void runSyncTick(boolean animate) {
-        if (!syncLyricsTicking) return;
-
-        long untilNext = displaySyncedLyrics(animate);
-        if (untilNext == NEXT_FRAME) bind.getRoot().postOnAnimation(syncLyricsRunnable);
-        else syncLyricsHandler.postDelayed(syncLyricsRunnable, Math.max(MIN_TICK, Math.min(SYNC_TICK, untilNext)));
-    }
-
     private void stopLyricsPresentation() {
+        lineStylesNeedRefresh |= syncLyricsTicking;
         stopSyncTicker();
         syncLyricsHandler.removeCallbacks(endBrowsing);
         browsing = false;
@@ -508,18 +521,17 @@ public class PlayerLyricsFragment extends Fragment {
 
         if (resetScrollOnRender) {
             resetScrollOnRender = false;
-            stopColumnMove();
+            clearColumnMove();
             bind.nowPlayingSongLyricsSrollView.scrollTo(0, 0);
         }
 
         boolean loading = lyricsContent != null && lyricsContent.isLoading();
         bind.playerLyricsSkeleton.setVisibility(loading ? View.VISIBLE : View.GONE);
         bind.nowPlayingSongLyricsSrollView.setVisibility(loading ? View.GONE : View.VISIBLE);
+        bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
         if (loading) {
             bind.playerLyricsSkeleton.setGravity(isLeftAligned() ? Gravity.START : Gravity.CENTER_HORIZONTAL);
             showNothing();
-            bind.emptyDescriptionImageView.setVisibility(View.GONE);
-            bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
             updateSyncTicker();
             return;
         }
@@ -528,20 +540,14 @@ public class PlayerLyricsFragment extends Fragment {
         StructuredLyrics layer = LyricsUtil.pick(lyricsContent != null ? lyricsContent.structured : null);
         if (lyrics != null && !lyrics.trim().isEmpty()) {
             showTextBlock(MusicUtil.getReadableLyrics(lyrics), Gravity.CENTER_HORIZONTAL);
-            bind.emptyDescriptionImageView.setVisibility(View.GONE);
-            bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
         } else if (layer != null) {
             showSyncedLines(layer);
-            bind.emptyDescriptionImageView.setVisibility(View.GONE);
-            bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
         } else if (description != null && !description.trim().equals("")) {
             // A description is prose, not verse - it stays ranged left.
             showTextBlock(MusicUtil.getReadableLyrics(description), Gravity.START);
-            bind.emptyDescriptionImageView.setVisibility(View.GONE);
-            bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
         } else {
             showNothing();
-            bind.emptyDescriptionImageView.setVisibility(View.VISIBLE);
+            bind.nowPlayingSongLyricsSrollView.setVisibility(View.GONE);
             bind.titleEmptyDescriptionLabel.setVisibility(View.VISIBLE);
         }
 
@@ -574,6 +580,7 @@ public class PlayerLyricsFragment extends Fragment {
         renderedLyrics = null;
         activeLineIndex = -1;
         introDots = null;
+        lineStylesNeedRefresh = false;
     }
 
     /**
@@ -595,6 +602,7 @@ public class PlayerLyricsFragment extends Fragment {
         placed = false;
         renderedLyrics = lyrics;
         introDots = null;
+        lineStylesNeedRefresh = false;
 
         LayoutInflater inflater = LayoutInflater.from(requireContext());
 
@@ -661,12 +669,11 @@ public class PlayerLyricsFragment extends Fragment {
             if (synced) setBlur(lineView, state, blurFor(lineStates.size() - 1));
         }
 
-        if (synced) addIntroDots();
-        centreColumn();
-        if (synced && syncLyricsTicking) {
-            removeSyncCallback();
-            runSyncTick(false);
+        if (synced) {
+            addIntroDots();
+            displaySyncedLyrics();
         }
+        centreColumn();
     }
 
     /**
@@ -713,7 +720,7 @@ public class PlayerLyricsFragment extends Fragment {
         column.post(() -> {
             View resting = restingView();
             if (canPresentLyrics() && bind.nowPlayingSongLyricsLines == column && resting != null) {
-                stopColumnMove();
+                clearColumnMove();
                 bind.nowPlayingSongLyricsSrollView.scrollTo(0, scrollTargetFor(resting));
                 placed = true;
             }
@@ -752,8 +759,9 @@ public class PlayerLyricsFragment extends Fragment {
      * column. Both only happen on a change of line, so the quarter-second tick
      * driving this neither restarts the animation nor fights a manual scroll.
      */
-    private void setActiveLine(int index, boolean animate) {
-        if (animate && index == activeLineIndex) return;
+    private void setActiveLine(int index) {
+        if (index == activeLineIndex && !lineStylesNeedRefresh) return;
+        lineStylesNeedRefresh = false;
 
         if (activeLineIndex >= 0 && activeLineIndex != index) {
             LyricsCueText previous = lineStates.get(activeLineIndex).karaoke;
@@ -761,17 +769,15 @@ public class PlayerLyricsFragment extends Fragment {
         }
         activeLineIndex = index;
 
-        applyLineStyles(animate);
+        applyLineStyles();
 
         // The dots give way to the first line, and come back for a seek into the intro.
         if (introDots != null) {
-            float alpha = index < 0 ? 1f : 0f;
-            if (animate) introDots.animate().alpha(alpha).setDuration(LINE_ANIMATION_DURATION).start();
-            else introDots.setAlpha(alpha);
+            introDots.animate().alpha(index < 0 ? 1f : 0f).setDuration(LINE_ANIMATION_DURATION).start();
             if (index >= 0) introDots.setTimeLeft(0, false);
         }
 
-        if (!browsing) followActiveLine(animate);
+        if (!browsing) followActiveLine();
     }
 
     /**
@@ -779,7 +785,7 @@ public class PlayerLyricsFragment extends Fragment {
      * the rest smaller, dimmer and blurrier the further they are from it - and,
      * while the reader is looking around, all of them readable.
      */
-    private void applyLineStyles(boolean animate) {
+    private void applyLineStyles() {
         boolean synced = LyricsUtil.isSynced(renderedLyrics);
         Integer activeStart = activeLineIndex >= 0 ? lineStates.get(activeLineIndex).start : null;
 
@@ -802,21 +808,15 @@ public class PlayerLyricsFragment extends Fragment {
              * animation only stretches the picture of them; the layer is let go
              * at the end, so a line at rest is sharp text again.
              */
-            if (animate) {
-                lineView.animate()
-                        .alpha(alpha)
-                        .scaleX(scale)
-                        .scaleY(scale)
-                        .setDuration(LINE_ANIMATION_DURATION)
-                        .withLayer()
-                        .start();
-            } else {
-                lineView.setAlpha(alpha);
-                lineView.setScaleX(scale);
-                lineView.setScaleY(scale);
-            }
+            lineView.animate()
+                    .alpha(alpha)
+                    .scaleX(scale)
+                    .scaleY(scale)
+                    .setDuration(LINE_ANIMATION_DURATION)
+                    .withLayer()
+                    .start();
 
-            updateBlur(index, synced && !sung && !browsing ? blurFor(index) : 0f, animate);
+            animateBlur(index, synced && !sung && !browsing ? blurFor(index) : 0f);
         }
     }
 
@@ -826,7 +826,7 @@ public class PlayerLyricsFragment extends Fragment {
     }
 
     /** Blur is a render effect: from Android 12. Earlier, the dimming and the size alone say where the song is. */
-    private void updateBlur(int index, float target, boolean animate) {
+    private void animateBlur(int index, float target) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
 
         TextView lineView = lineViews.get(index);
@@ -836,7 +836,7 @@ public class PlayerLyricsFragment extends Fragment {
         if (Math.abs(state.blur - target) < 0.01f) return;
 
         // Lines far from the screen have nobody to see them change.
-        if (!animate || Math.abs(index - Math.max(activeLineIndex, 0)) > BLUR_ANIMATION_REACH) {
+        if (Math.abs(index - Math.max(activeLineIndex, 0)) > MOVE_REACH) {
             setBlur(lineView, state, target);
             return;
         }
@@ -861,39 +861,81 @@ public class PlayerLyricsFragment extends Fragment {
         }
     }
 
-    /** Scrolls to the sung line from the current position. Distant seeks land immediately. */
-    private void followActiveLine(boolean animate) {
+    /** Moves from the visible positions, including any rows still catching up from the previous line. */
+    private void followActiveLine() {
         View resting = restingView();
         if (bind == null || resting == null) return;
 
-        stopColumnMove();
         NestedScrollView scroll = bind.nowPlayingSongLyricsSrollView;
         int from = scroll.getScrollY();
         int target = scrollTargetFor(resting);
-        if (target == from) return;
-        if (!animate || !placed || Math.abs(target - from) > scroll.getHeight() * 1.5f) {
+        int delta = target - from;
+        if (delta == 0 && columnMove == null) return;
+        if (!placed || Math.abs(delta) > scroll.getHeight() * 1.5f) {
+            clearColumnMove();
             placed = true;
             scroll.scrollTo(0, target);
             return;
         }
 
-        // Change just the scroll offset. A scroll jump and compensating child translations
-        // can reach the renderer in separate frames and briefly move the whole lyric backwards.
-        columnMove = ValueAnimator.ofInt(from, target);
-        columnMove.setDuration(MOVE_DURATION);
-        columnMove.setInterpolator(SETTLE);
-        columnMove.addUpdateListener(animation -> scroll.scrollTo(0, (int) animation.getAnimatedValue()));
+        if (columnMove != null) columnMove.cancel();
+        int active = activeLineIndex;
+        int centre = Math.max(active, 0);
+        int first = Math.max(0, centre - MOVE_REACH);
+        int last = Math.min(lineViews.size() - 1, centre + MOVE_REACH);
+        float[] initialTranslations = new float[Math.max(0, last - first + 1)];
+        for (int index = 0; index < lineViews.size(); index++) {
+            TextView line = lineViews.get(index);
+            if (index >= first && index <= last) initialTranslations[index - first] = line.getTranslationY();
+            else line.setTranslationY(0f);
+        }
+        LyricsIntroDotsView dots = introDots;
+        float initialDotsTranslation = dots == null ? 0f : dots.getTranslationY();
+        long duration = MOVE_DURATION + lineDelay(last, active);
+
+        // Start both the scroll and the stagger from zero movement on the same frame.
+        // An instant scroll with full-distance child compensation can flash the old layout.
+        columnMove = ValueAnimator.ofFloat(0f, duration);
+        columnMove.setDuration(duration);
+        columnMove.setInterpolator(new LinearInterpolator());
+        columnMove.addUpdateListener(animation -> {
+            float elapsed = (float) animation.getAnimatedValue();
+            float progress = moveProgress(elapsed);
+            scroll.scrollTo(0, from + Math.round(delta * progress));
+            int scrolled = scroll.getScrollY() - from;
+            int distance = progress == 1f ? scrolled : delta;
+            for (int index = first; index <= last; index++) {
+                long delay = lineDelay(index, active);
+                float rowProgress = moveProgress(elapsed - delay);
+                float translation = initialTranslations[index - first] * (1f - rowProgress);
+                if (delay != 0) translation += scrolled - distance * rowProgress;
+                lineViews.get(index).setTranslationY(translation);
+            }
+            if (dots != null) dots.setTranslationY(initialDotsTranslation * (1f - progress));
+            if (elapsed == duration) columnMove = null;
+        });
         columnMove.start();
     }
 
-    private void stopColumnMove() {
-        if (columnMove == null) return;
-        columnMove.cancel();
-        columnMove = null;
+    private static long lineDelay(int index, int active) {
+        return STAGGER * Math.max(0, Math.min(index - active, STAGGER_LINES));
+    }
+
+    private static float moveProgress(float elapsed) {
+        return SETTLE.getInterpolation(Math.max(0f, Math.min(1f, elapsed / MOVE_DURATION)));
+    }
+
+    private void clearColumnMove() {
+        if (columnMove != null) {
+            columnMove.cancel();
+            columnMove = null;
+        }
+        for (TextView line : lineViews) line.setTranslationY(0f);
+        if (introDots != null) introDots.setTranslationY(0f);
     }
 
     private void cancelLineAnimations() {
-        stopColumnMove();
+        clearColumnMove();
         if (introDots != null) {
             introDots.animate().cancel();
             introDots.stopAnimation();
@@ -923,7 +965,7 @@ public class PlayerLyricsFragment extends Fragment {
      * it rather than up to a quarter of a second after it - the count before
      * the first line ends on the beat, and the first line has to light on it
      */
-    private long displaySyncedLyrics(boolean animate) {
+    private long displaySyncedLyrics() {
         StructuredLyrics lyrics = renderedLyrics;
 
         if (lyrics == null || lineViews.isEmpty() || mediaBrowser == null) return SYNC_TICK;
@@ -949,7 +991,7 @@ public class PlayerLyricsFragment extends Fragment {
             }
         }
 
-        setActiveLine(active, animate);
+        setActiveLine(active);
         if (active >= 0) {
             LyricsCueText karaoke = lineStates.get(active).karaoke;
             if (karaoke != null) untilNext = Math.min(untilNext, karaoke.update(timestamp, NEXT_FRAME));

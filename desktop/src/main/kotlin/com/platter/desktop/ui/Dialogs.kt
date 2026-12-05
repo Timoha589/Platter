@@ -1,5 +1,7 @@
 package com.platter.desktop.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import com.platter.desktop.i18n.t
 import com.platter.desktop.i18n.tn
 import androidx.compose.foundation.Canvas
@@ -8,6 +10,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.Switch
@@ -48,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -62,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -74,6 +79,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.platter.desktop.AppController
 import com.platter.desktop.AppDialog
@@ -135,42 +141,79 @@ fun TextInput(
 /** Lays the open dialog over the window, on a dimmed scrim; a press outside it closes it. */
 @Composable
 fun DialogHost(app: AppController) {
-    val dialog = app.dialog ?: return
-    val close = { app.dialog = null }
+    var lastDialog by remember { mutableStateOf<AppDialog?>(null) }
+    val activeDialog = app.dialog
+    val dialog = activeDialog ?: lastDialog ?: return
+    val open = activeDialog != null
+    val close = { if (app.dialog == dialog) app.dialog = null }
+    val animate = remember { dialogAnimationsEnabled() }
+    val backdrop = remember { Animatable(if (animate) 0f else 1f) }
+    val reveal = remember(dialog) { Animatable(if (animate) 0f else 1f) }
+    SideEffect { if (open) lastDialog = dialog }
+    val opacity = if (open) 1f else 0f
+    val spec = tween<Float>(DIALOG_MOTION_MS, easing = if (open) DialogOpenEasing else DialogCloseEasing)
+    LaunchedEffect(backdrop, open) { if (animate) backdrop.animateTo(opacity, spec) }
+    LaunchedEffect(reveal, open) {
+        if (animate) reveal.animateTo(opacity, spec)
+        if (!open) lastDialog = null
+    }
+    if (!open && !animate) return
+
+    val closingInput = if (open) Modifier else Modifier
+        .clearAndSetSemantics { }
+        .onPreviewKeyEvent { true }
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+            }
+        }
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = close),
-        contentAlignment = Alignment.Center,
+        Modifier.fillMaxSize()
+            .drawBehind { drawRect(Color.Black.copy(alpha = 0.6f * backdrop.value)) }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = open, onClick = close)
+            .then(closingInput),
     ) {
-        // Swallows presses so the card is not "outside" itself.
-        Box(Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
-            when (dialog) {
-                is AppDialog.AddToPlaylist -> AddToPlaylistDialog(app, dialog.songs, close)
-                is AppDialog.NewPlaylist -> NameDialog(t("New playlist"), t("Playlist name"), "", t("Create"), close, correctable = true) { app.createPlaylist(it, dialog.songs); close() }
-                is AppDialog.RenamePlaylist -> NameDialog(t("Rename playlist"), t("Playlist name"), dialog.playlist.name.orEmpty(), t("Save"), close, correctable = true) { app.renamePlaylist(dialog.playlist, it); close() }
-                is AppDialog.DeletePlaylist -> ConfirmDialog(
-                    t("Delete playlist?"), t("“%s” will be deleted from your server. Its songs stay in your library.", dialog.playlist.name.orEmpty()), t("Delete"), close,
-                ) { app.deletePlaylist(dialog.playlist); close() }
-                is AppDialog.TrackInfo -> TrackInfoDialog(app, dialog.song, close)
-                is AppDialog.PickArtist -> PickArtistDialog(app, dialog.artists, close)
-                AppDialog.ArrangeHome -> ArrangeHomeDialog(app, close)
-                is AppDialog.ConfirmDeezer -> ConfirmDialog(
-                    if (dialog.hit.kind == DeezerHit.Kind.ALBUM) t("Download “%s”?", dialog.hit.title) else t("Download everything by %s?", dialog.hit.title),
-                    "${t("Tracks already in your library are skipped.")} ${app.deemixQuotaText()}".trim(),
-                    t("Download"), close,
-                ) { app.deezerDownload(dialog.hit); close() }
-                AppDialog.Equalizer -> EqualizerDialog(app, close)
-                AppDialog.Update -> UpdateDialog(app, close)
-                AppDialog.DeleteAllDownloads -> ConfirmDialog(
-                    t("Delete all downloads?"), t("Every song saved on this computer is deleted from the disk. Your library on the server is not touched."), t("Delete"), close,
-                ) { app.removeAllDownloads(); close() }
-                AppDialog.AddPodcast -> NameDialog(t("Add a podcast"), t("Feed address (https://…)"), "", t("Add"), close) { app.addPodcast(it); close() }
-                is AppDialog.DeletePodcast -> ConfirmDialog(
-                    t("Delete podcast?"), t("“%s” and its downloaded episodes will be deleted from your server.", dialog.channel.title.orEmpty()), t("Delete"), close,
-                ) { app.deletePodcast(dialog.channel); close() }
-                is AppDialog.EditStation -> StationDialog(app, dialog.station, close)
-                is AppDialog.DeleteStation -> ConfirmDialog(
-                    t("Delete station?"), t("“%s” will be removed from your server's list of stations.", dialog.station.name.orEmpty()), t("Delete"), close,
-                ) { app.deleteStation(dialog.station); close() }
+        // The animation layer has room for the shadow outside the card's bounds.
+        Box(
+            Modifier.matchParentSize().graphicsLayer {
+                alpha = reveal.value
+                val scale = 0.97f + 0.03f * reveal.value
+                scaleX = scale
+                scaleY = scale
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            // Swallows presses so the card is not "outside" itself.
+            Box(Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
+                when (dialog) {
+                    is AppDialog.AddToPlaylist -> AddToPlaylistDialog(app, dialog.songs, close)
+                    is AppDialog.NewPlaylist -> NameDialog(t("New playlist"), t("Playlist name"), "", t("Create"), close, correctable = true) { app.createPlaylist(it, dialog.songs); close() }
+                    is AppDialog.RenamePlaylist -> NameDialog(t("Rename playlist"), t("Playlist name"), dialog.playlist.name.orEmpty(), t("Save"), close, correctable = true) { app.renamePlaylist(dialog.playlist, it); close() }
+                    is AppDialog.DeletePlaylist -> ConfirmDialog(
+                        t("Delete playlist?"), t("“%s” will be deleted from your server. Its songs stay in your library.", dialog.playlist.name.orEmpty()), t("Delete"), close,
+                    ) { app.deletePlaylist(dialog.playlist); close() }
+                    is AppDialog.TrackInfo -> TrackInfoDialog(app, dialog.song, close)
+                    is AppDialog.PickArtist -> PickArtistDialog(app, dialog.artists, close)
+                    AppDialog.ArrangeHome -> ArrangeHomeDialog(app, close)
+                    is AppDialog.ConfirmDeezer -> ConfirmDialog(
+                        if (dialog.hit.kind == DeezerHit.Kind.ALBUM) t("Download “%s”?", dialog.hit.title) else t("Download everything by %s?", dialog.hit.title),
+                        "${t("Tracks already in your library are skipped.")} ${app.deemixQuotaText()}".trim(),
+                        t("Download"), close,
+                    ) { app.deezerDownload(dialog.hit); close() }
+                    AppDialog.Equalizer -> EqualizerDialog(app, close)
+                    AppDialog.Update -> UpdateDialog(app, close)
+                    AppDialog.DeleteAllDownloads -> ConfirmDialog(
+                        t("Delete all downloads?"), t("Every song saved on this computer is deleted from the disk. Your library on the server is not touched."), t("Delete"), close,
+                    ) { app.removeAllDownloads(); close() }
+                    AppDialog.AddPodcast -> NameDialog(t("Add a podcast"), t("Feed address (https://…)"), "", t("Add"), close) { app.addPodcast(it); close() }
+                    is AppDialog.DeletePodcast -> ConfirmDialog(
+                        t("Delete podcast?"), t("“%s” and its downloaded episodes will be deleted from your server.", dialog.channel.title.orEmpty()), t("Delete"), close,
+                    ) { app.deletePodcast(dialog.channel); close() }
+                    is AppDialog.EditStation -> StationDialog(app, dialog.station, close)
+                    is AppDialog.DeleteStation -> ConfirmDialog(
+                        t("Delete station?"), t("“%s” will be removed from your server's list of stations.", dialog.station.name.orEmpty()), t("Delete"), close,
+                    ) { app.deleteStation(dialog.station); close() }
+                }
             }
         }
     }

@@ -16,6 +16,7 @@ import java.security.MessageDigest
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -168,6 +169,20 @@ class UpdaterTest {
         waitFor { quit.get() }
         assertEquals("Platter-1.1.0.msi", started?.fileName.toString())
         assertEquals(UpdateState.Installing, app.updateState)
+    }
+
+    @Test
+    fun `failure to open the installer window leaves Platter running`() {
+        releases = "[" + release("v1.1.0", "Platter-1.1.0.msi") + "]"
+        val quit = java.util.concurrent.atomic.AtomicBoolean(false)
+        val app = open(updater { _, _ -> throw java.io.IOException("Could not open the update window") })
+        app.onQuit = { quit.set(true) }
+
+        waitFor { app.updateOffer != null }
+        app.installUpdate()
+        waitFor { app.updateState is UpdateState.Failed }
+        assertEquals("Could not open the update window", (app.updateState as UpdateState.Failed).message)
+        assertFalse(quit.get())
     }
 
     @Test

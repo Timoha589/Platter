@@ -67,7 +67,7 @@
     <string name="delete_download_storage_dialog_positive_button">继续</string>
     <string name="delete_download_storage_dialog_summary">请注意，继续执行此操作将永久删除从所有服务器下载的所有已保存的项目。</string>
     <string name="delete_download_storage_dialog_title">删除已保存的项目</string>
-    <string name="description_empty_title">暂无歌词</string>
+    <string name="description_empty_title">这首歌没有歌词</string>
     <string name="download_directory_dialog_negative_button">取消</string>
     <string name="download_directory_dialog_positive_button">下载</string>
     <string name="download_directory_dialog_summary">该文件夹中的所有曲目将被下载。 子文件夹中的曲目将不会被下载。</string>

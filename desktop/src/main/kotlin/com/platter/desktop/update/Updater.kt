@@ -50,8 +50,8 @@ private class Asset(
  * Updates Platter for Windows from its own GitHub releases, the way the phone does: ask GitHub which release is
  * newest, stream its `.msi` to the disk, check it, and hand it to Windows Installer.
  *
- * A running program cannot be replaced, so [install] starts a small PowerShell script that waits for this process to
- * end, runs the installer, and opens Platter again; the caller then quits. The MSI is a major upgrade of the one
+ * A running program cannot be replaced, so [install] opens a separate update window that waits for this process to
+ * end, runs the installer, and opens Platter again. The MSI is a major upgrade of the one
  * that is installed (same upgrade code, per user), so it needs no administrator and leaves no second copy.
  *
  * The phone's updater reads `releases/latest`; this one reads the list and takes the newest release that carries an
@@ -64,7 +64,7 @@ class Updater(
     private val releasesUrl: String = RELEASES_URL,
     private val http: OkHttpClient = DEFAULT_HTTP,
     /** How the installer is started; tests replace it so no installer runs. */
-    private val launch: (Path, Path) -> Unit = ::startInstaller,
+    private val launch: (Path, Path) -> Unit = WindowsUpdateWindow::start,
 ) {
     private val gson = Gson()
 
@@ -156,8 +156,8 @@ class Updater(
         target
     }
 
-    /** Starts the installer for [msi] to run once this process has gone, and Platter again after it. The caller then quits. */
-    fun install(msi: Path) = launch(msi, directory)
+    /** Opens the installation window and waits until it is drawn. The caller then quits. */
+    suspend fun install(msi: Path) = withContext(Dispatchers.IO) { launch(msi, directory) }
 
     /** A file left from an earlier try is reused only if it is whole. */
     private fun whole(file: Path, info: UpdateInfo): Boolean {
@@ -210,35 +210,5 @@ class Updater(
 
         private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
-        /** The script that waits for Platter to close, installs, and opens Platter again. */
-        private val SCRIPT = """
-            param([int]${'$'}ProcessId, [string]${'$'}Msi, [string]${'$'}Exe, [string]${'$'}Log)
-            Wait-Process -Id ${'$'}ProcessId -Timeout 60 -ErrorAction SilentlyContinue
-            Start-Process msiexec -ArgumentList @('/i', "`"${'$'}Msi`"", '/qb', '/norestart', '/l*v', "`"${'$'}Log`"") -Wait
-            if (${'$'}Exe -and (Test-Path ${'$'}Exe)) { Start-Process ${'$'}Exe }
-        """.trimIndent()
-
-        private fun startInstaller(msi: Path, directory: Path) {
-            val script = directory.resolve("apply-update.ps1")
-            // Windows PowerShell 5 reads a script without a byte-order mark as the system code page.
-            Files.write(script, byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + SCRIPT.toByteArray(Charsets.UTF_8))
-
-            // Platter.exe is the launcher of the installed app; from the sources the command is java, which is not to be reopened.
-            val exe = ProcessHandle.current().info().command().orElse(null)?.takeIf { it.endsWith("Platter.exe", ignoreCase = true) }
-
-            val command = mutableListOf(
-                "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
-                "-File", script.toString(),
-                "-ProcessId", ProcessHandle.current().pid().toString(),
-                "-Msi", msi.toString(),
-                "-Log", directory.resolve("install.log").toString(),
-            )
-            if (exe != null) command += listOf("-Exe", exe)
-
-            ProcessBuilder(command)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
-        }
     }
 }

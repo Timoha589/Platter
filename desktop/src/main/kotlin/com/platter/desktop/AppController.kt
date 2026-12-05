@@ -601,7 +601,7 @@ class AppController(
      * quiet for a day after "Later"; from Settings it always answers.
      */
     fun checkForUpdate(manual: Boolean) {
-        if (checkingUpdate || updateState is UpdateState.Downloading) return
+        if (checkingUpdate || updateState is UpdateState.Downloading || updateState is UpdateState.Installing) return
         if (!manual && System.currentTimeMillis() < saved.nextUpdateCheck) return
         checkingUpdate = true
         scope.launch {
@@ -641,8 +641,6 @@ class AppController(
                 val msi = updater.download(offer) { updateState = UpdateState.Downloading(it) }
                 updateState = UpdateState.Installing
                 updater.install(msi)
-                // The installer waits for this process to end before it touches the files.
-                delay(QUIT_AFTER_INSTALL_MS)
                 onQuit()
             } catch (e: CancellationException) {
                 throw e
@@ -2402,7 +2400,6 @@ class AppController(
         /** A preset's name fits on its chip. */
         private const val MAX_PRESET_NAME = 32
         private const val DAY_MS = 24 * 60 * 60 * 1000L
-        private const val QUIT_AFTER_INSTALL_MS = 600L
         private const val SAVE_QUEUE_AFTER_MS = 2_000L
         private const val SAVE_QUEUE_EVERY_MS = 30_000L
         private const val KEEP_QUEUE_EVERY_MS = 10_000L

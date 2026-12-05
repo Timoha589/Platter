@@ -54,6 +54,7 @@ import com.platter.desktop.AppController
 import com.platter.desktop.AppDialog
 import com.platter.desktop.DeemixStatus
 import com.platter.desktop.i18n.AppLanguage
+import com.platter.desktop.ui.FolderChooser
 import com.platter.desktop.ui.formatBytes
 import com.platter.desktop.ui.OutlinedPill
 import com.platter.desktop.ui.PlatterColors
@@ -61,6 +62,7 @@ import com.platter.desktop.ui.PlatterShapes
 import com.platter.desktop.ui.PlatterSpacing
 import com.platter.desktop.ui.PrimaryPill
 import com.platter.desktop.ui.TextInput
+import javax.swing.JFileChooser
 import kotlin.math.roundToInt
 
 /** The bitrate caps offered, in kbps; 0 is the file as stored. */
@@ -81,10 +83,10 @@ private val CONTROL_WIDTH = 420.dp
 
 /** A folder picker, on the window's own thread: it is modal, and what is chosen is where new downloads go. */
 private fun chooseFolder(app: AppController) {
-    val chooser = javax.swing.JFileChooser(app.downloadRoot().toFile().takeIf { it.isDirectory })
-    chooser.fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
+    val chooser = FolderChooser(app.downloadRoot().toFile().takeIf { it.isDirectory })
+    chooser.fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
     chooser.dialogTitle = t("Where should downloads be kept?")
-    if (chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) app.changeDownloadFolder(chooser.selectedFile.absolutePath)
+    if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) app.changeDownloadFolder(chooser.selectedFile.absolutePath)
 }
 
 /** Where Platter lives; the phone's updater reads its releases from the same place. */
