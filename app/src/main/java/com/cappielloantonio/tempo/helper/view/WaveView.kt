@@ -24,7 +24,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
  * The waves on the "My Wave" card - drawn from what is playing, not looped.
@@ -73,6 +72,7 @@ class WaveView @JvmOverloads constructor(
 
     private val fillPaths = Array(LAYERS) { Path() }
     private val crestPaths = Array(LAYERS) { Path() }
+    private var surfaces = emptyArray<WaveSurface>()
     private val fills = Array(LAYERS) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -129,6 +129,10 @@ class WaveView @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        if (w <= 0 || h <= 0) return
+        if (w != oldw || oldh <= 0) {
+            surfaces = Array(LAYERS) { WaveSurface(w, it, it / (LAYERS - 1f)) }
+        }
         val width = w.toFloat()
         val height = h.toFloat()
         val start = ContextCompat.getColor(context, R.color.magenta_glow)
@@ -190,7 +194,6 @@ class WaveView @JvmOverloads constructor(
 
         for (layer in LAYERS - 1 downTo 0) {
             val depth = layer / (LAYERS - 1f)                 // 0 front .. 1 back
-            val wavelength = w * (0.95f + 0.55f * depth)
             // Kept below the title and subtitle even at full energy on a beat.
             val height = amplitude * h * 0.24f * (1f - 0.25f * depth) * pulse
             val baseline = baseline(h, depth)
@@ -202,12 +205,9 @@ class WaveView @JvmOverloads constructor(
             crest.reset()
             fill.moveTo(0f, h)
 
-            var x = 0f
-            while (x <= w + STEP) {
-                val y = surface(x, w, wavelength, height, baseline, layerPhase, layer)
+            surfaces[layer].trace(layerPhase, height, baseline) { x, y ->
                 fill.lineTo(x, y)
                 if (x == 0f) crest.moveTo(x, y) else crest.lineTo(x, y)
-                x += STEP
             }
             fill.lineTo(w, h)
             fill.close()
@@ -218,19 +218,6 @@ class WaveView @JvmOverloads constructor(
         }
 
         if (animate && isMoving()) postInvalidateOnAnimation()
-    }
-
-    /**
-     * The tempo wave, with a smaller one at about twice the frequency running
-     * the other way under it. Tapered at the edges so the water meets the
-     * card's corners calmly.
-     */
-    private fun surface(x: Float, w: Float, wavelength: Float, height: Float, baseline: Float,
-                        layerPhase: Double, layer: Int): Float {
-        val taper = 0.55f + 0.45f * sin(PI * min(x, w) / w).toFloat()
-        val k = 2 * PI * x / wavelength
-        val swell = 0.72 * sin(k + layerPhase) + 0.28 * sin(2.1 * k - 0.7 * layerPhase + layer * 2.3)
-        return baseline - height * taper * swell.toFloat()
     }
 
     // The back layers stand higher, so they show over the ones in front.
@@ -261,7 +248,6 @@ class WaveView @JvmOverloads constructor(
 
     private companion object {
         const val LAYERS = 4
-        const val STEP = 6f
         const val DEFAULT_BPM = 110.0
         const val EASE_PER_SECOND = 3.0
         const val IDLE_AMPLITUDE = 0.36f

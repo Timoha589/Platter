@@ -18,6 +18,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
+import androidx.core.widget.NestedScrollView;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.MediaItem;
@@ -311,6 +312,12 @@ public class HomeTabMusicFragment extends Fragment implements ClickCallback {
             return;
         }
         card.setVisibility(View.VISIBLE);
+
+        // Scrolling out of a NestedScrollView doesn't change aggregated visibility.
+        // Keep the card in layout, but stop its frame loop until it comes back.
+        View wave = bind.homeWave.waveView;
+        bind.getRoot().setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener)
+                (scroll, x, y, oldX, oldY) -> wave.setVisibility(y >= card.getBottom() ? View.INVISIBLE : View.VISIBLE));
 
         // The waves are drawn to the edge; the card's rounded corners cut them.
         card.setOutlineProvider(ViewOutlineProvider.BACKGROUND);

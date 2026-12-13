@@ -42,7 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,8 +83,8 @@ private val TRANSPORT_MAX_WIDTH = 620.dp
 
 @Composable
 fun PlayerBar(app: AppController) {
-    val s by app.player.state.collectAsState()
-    val song = s.current
+    val s by app.player.controls()
+    val song = s.queue.current
     val direction = remember { TrackDirection() }
     val forward = direction.update(s.queue.index, s.queue.songs, s.queue.repeat == RepeatMode.All)
 
@@ -166,23 +165,7 @@ fun PlayerBar(app: AppController) {
                     // A station has no length and nowhere to seek to; saying so beats a bar that never moves.
                     Text(t("LIVE"), style = MaterialTheme.typography.labelMedium, color = PlatterColors.Green, modifier = Modifier.height(16.dp))
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            formatClock(s.positionMs),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = PlatterColors.Mist,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.width(40.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        PlaybackProgressBar(
-                            state = s,
-                            onSeek = { app.player.seek(it) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(formatClock(s.durationMs), style = MaterialTheme.typography.labelSmall, color = PlatterColors.Mist, modifier = Modifier.width(40.dp))
-                    }
+                    BarTimeline(app)
                 }
             }
         }
@@ -216,18 +199,36 @@ fun PlayerBar(app: AppController) {
 }
 
 @Composable
+private fun BarTimeline(app: AppController) {
+    val s = app.player.timeline()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            formatClock(s.positionMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = PlatterColors.Mist,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(40.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        PlaybackProgressBar(state = s, onSeek = { app.player.seek(it) }, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Text(formatClock(s.durationMs), style = MaterialTheme.typography.labelSmall, color = PlatterColors.Mist, modifier = Modifier.width(40.dp))
+    }
+}
+
+@Composable
 fun QueuePanel(app: AppController) {
-    val s by app.player.state.collectAsState()
+    val queue by app.player.observePlayback { it.queue }
     Column(Modifier.fillMaxSize().background(PlatterColors.Carbon).padding(top = 8.dp)) {
         Text(t("Queue"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
-        if (s.queue.songs.isEmpty()) {
+        if (queue.songs.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(t("Nothing queued"), color = PlatterColors.Mist, style = MaterialTheme.typography.bodyMedium)
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
-                itemsIndexed(s.queue.songs) { i, song ->
-                    val current = i == s.queue.index
+                itemsIndexed(queue.songs) { i, song ->
+                    val current = i == queue.index
                     Row(
                         Modifier.fillMaxWidth().height(PlatterSpacing.TrackRowHeight).clip(PlatterShapes.Card).clickable { app.player.jumpTo(i) }.padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,

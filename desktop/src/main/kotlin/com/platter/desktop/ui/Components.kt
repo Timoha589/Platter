@@ -51,10 +51,6 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
@@ -227,13 +223,20 @@ fun Cover(app: AppController, coverArtId: String?, size: Dp, shape: Shape = Plat
     val density = LocalDensity.current
     // Asked for at twice the size, rounded to 64px steps so neighbouring sizes share a cached image.
     val px = ((with(density) { size.roundToPx() } * 2 + 63) / 64) * 64
-    val url = coverArtId?.let { app.client?.coverArtUrl(it, px) }
-    // A cover saved with a download is used first: it is quicker, and it is there with no server.
-    val local = remember(coverArtId, app.downloadsVersion) { app.localCover(coverArtId) }
+    val model = rememberCoverModel(app, coverArtId, px)
     Box(modifier.size(size).clip(shape).background(PlatterColors.Graphite)) {
-        val model: Any? = local ?: url
         if (model != null) AsyncImage(model, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
+}
+
+/** Reuse the local file or authenticated URL until its source or requested size changes. */
+@Composable
+internal fun rememberCoverModel(app: AppController, coverArtId: String?, px: Int): Any? {
+    if (coverArtId == null) return null
+    val local = remember(app, coverArtId, app.downloadsVersion) { app.localCover(coverArtId) }
+    if (local != null) return local
+    val client = app.client
+    return remember(client, coverArtId, px) { client?.coverArtUrl(coverArtId, px) }
 }
 
 @Composable
@@ -675,15 +678,7 @@ internal fun ProgressBar(
     val shown = fraction.coerceIn(0f, 1f)
     val autoMixHighlights = highlights.filter { it.mode == FadeMode.AutoMix }
     val glint = if (animateHighlights && autoMixHighlights.any { shown < it.range.endInclusive }) {
-        rememberInfiniteTransition(label = "AutoMix timeline").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(keyframes {
-                durationMillis = 3_400
-                1f at 2_200
-            }),
-            label = "AutoMix glint",
-        )
+        rememberPlaybackSweep(durationMs = 2_200, restMs = 1_200)
     } else null
     Box(
         modifier

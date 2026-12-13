@@ -814,9 +814,10 @@ internal class Crossfader(
                 return
             }
             fadeEnvelope = FadeEnvelope(tailAtStartMs, autoMixOn, beats, position,
-                com.cappielloantonio.tempo.BuildConfig.AUTOMIX_BASS_MIDPOINT)
+                com.cappielloantonio.tempo.BuildConfig.AUTOMIX_BASS_MIDPOINT, armed.window.vocalOverlap, armed.window.releaseMs)
             if (beats?.outgoingBeatPeriodMs != null) {
                 val center = if (fadeEnvelope.terminalBass) "final downbeat"
+                    else if (fadeEnvelope.lateVocalExit) "vocal exit"
                     else fadeEnvelope.bassCenterMs?.let { "downbeat +${it.roundToLong()}ms" } ?: "midpoint"
                 Log.d(TAG, "AutoMix bass handoff: $center over ${fadeEnvelope.bassWidthMs?.roundToLong()}ms")
             }

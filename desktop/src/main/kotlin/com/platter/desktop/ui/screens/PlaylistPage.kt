@@ -29,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.platter.desktop.AppController
+import com.platter.desktop.ui.currentTrackId
 import com.platter.desktop.AppDialog
 import com.platter.desktop.api.Playlist
 import com.platter.desktop.api.Song
@@ -79,7 +79,7 @@ fun PlaylistPage(app: AppController, id: String) {
     val client = app.client ?: return
     // A change made anywhere - a song added, one taken out, a rename - bumps the version and the page loads again.
     val loader = rememberLoader(Triple(client, id, app.playlistVersion)) { client.playlist(id) }
-    val player by app.player.state.collectAsState()
+    val currentId by app.player.currentTrackId()
 
     LoadView(loader, loading = { PlaylistSkeleton() }) { playlist ->
         val songs = playlist.entries.orEmpty()
@@ -97,7 +97,7 @@ fun PlaylistPage(app: AppController, id: String) {
                         )
                     }
                 }
-                trackTable(app, songs, player.current?.id, showAlbum, playlistId = id)
+                trackTable(app, songs, currentId, showAlbum, playlistId = id)
                 item { Spacer(Modifier.height(24.dp)) }
             }
         }

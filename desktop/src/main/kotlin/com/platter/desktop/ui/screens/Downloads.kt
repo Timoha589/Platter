@@ -16,20 +16,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.platter.desktop.AppController
+import com.platter.desktop.ui.currentTrackId
 import com.platter.desktop.enumChoice
 import com.platter.desktop.api.Song
 import com.platter.desktop.offline.DownloadedSong
@@ -60,13 +61,25 @@ private enum class Filter(val label: String, val matches: (String) -> Boolean) {
  */
 @Composable
 fun DownloadsScreen(app: AppController) {
-    val player by app.player.state.collectAsState()
+    val currentId by app.player.currentTrackId()
     val filter = app.enumChoice("downloads.filter", Filter.All)
-    val all = app.downloadedSongs()
-    val shown = all.filter { filter.matches(it.source) }
-        .sortedWith(compareBy({ (it.displayArtist ?: it.artist).orEmpty().lowercase() }, { it.album.orEmpty().lowercase() }, { it.discNumber ?: 1 }, { it.track ?: 0 }))
-    val songs = shown.map { it.toSong() }
-    val transfers = app.downloader.transfers.entries.toList()
+    // Transfer progress changes frequently. Keep it out of the library sort and album grouping.
+    val version = app.downloadsVersion
+    val all = remember(app.client, version) { app.downloadedSongs() }
+    val shown = remember(all, version, filter) {
+        all.filter { filter.matches(it.source) }
+            .sortedWith(compareBy({ (it.displayArtist ?: it.artist).orEmpty().lowercase() }, { it.album.orEmpty().lowercase() }, { it.discNumber ?: 1 }, { it.track ?: 0 }))
+    }
+    val songs = remember(shown) { shown.map { it.toSong() } }
+    val albums = remember(shown) {
+        shown.indices.groupBy { "${shown[it].displayArtist ?: shown[it].artist}\u0000${shown[it].album}" }
+    }
+    val transfers = app.downloader.transfers
+    // Read the stable keys here, outside the lazy-list builder. Only individual rows read progress.
+    val transferIds = remember(transfers) {
+        derivedStateOf(structuralEqualityPolicy()) { transfers.keys.toList() }
+    }.value
+    val hasFailures by remember(transfers) { derivedStateOf { transfers.values.any { it is Transfer.Failed } } }
 
     LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState()) {
         item {
@@ -89,20 +102,20 @@ fun DownloadsScreen(app: AppController) {
             }
         }
 
-        if (transfers.isNotEmpty()) {
+        if (transferIds.isNotEmpty()) {
             item {
                 Row(Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(t("In progress"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    if (transfers.any { it.value is Transfer.Failed }) Chip(t("Retry failed"), false) { app.retryFailedDownloads() }
+                    if (hasFailures) Chip(t("Retry failed"), false) { app.retryFailedDownloads() }
                     Chip(t("Cancel all"), false) { app.downloader.cancelAll() }
                 }
             }
-            items(transfers, key = { it.key }) { (id, transfer) ->
-                TransferRow(app, id, transfer)
+            items(transferIds, key = { it }) { id ->
+                transfers[id]?.let { TransferRow(app, id, it) }
             }
         }
 
-        if (all.isEmpty() && transfers.isEmpty()) {
+        if (all.isEmpty() && transferIds.isEmpty()) {
             item {
                 Text(
                     t("Nothing is saved yet. Use “Download” in the ⋯ menu of a song, an album or a playlist, or switch on saving as you listen in Settings."),
@@ -119,22 +132,20 @@ fun DownloadsScreen(app: AppController) {
 
         // An album with several songs gets a header and its songs numbered 1..n; a song alone is one row with its cover.
         // Only some of an album is usually saved, so its own track numbers (3, 14) would read as a bug.
-        shown.indices.groupBy { "${shown[it].displayArtist ?: shown[it].artist}\u0000${shown[it].album}" }.forEach { (albumKey, indices) ->
+        albums.forEach { (albumKey, indices) ->
             if (indices.size > 1) item(key = "album:$albumKey") { AlbumHeader(app, indices.map { shown[it] }) }
-            indices.forEachIndexed { n, i ->
+            itemsIndexed(indices, key = { _, i -> "song:${shown[i].id}" }) { n, i ->
                 val record = shown[i]
-                item(key = "song:${record.id}") {
-                    Column(Modifier.padding(horizontal = PlatterSpacing.Bleed)) {
-                        TrackRow(
-                            app, songs[i], (n + 1).toString(),
-                            isCurrent = record.id == player.current?.id,
-                            onPlay = { app.player.play(songs, i) },
-                            detail = if (indices.size == 1) listOfNotNull(songs[i].artistLine(), record.album).joinToString(" · ") else null,
-                            coverArtId = record.coverArtId.takeIf { indices.size == 1 },
-                            // The number takes the room of a lone song's cover, so every title in the list starts at one edge.
-                            numberWidth = PlatterSpacing.TrackCover + 12.dp,
-                        )
-                    }
+                Column(Modifier.padding(horizontal = PlatterSpacing.Bleed)) {
+                    TrackRow(
+                        app, songs[i], (n + 1).toString(),
+                        isCurrent = record.id == currentId,
+                        onPlay = { app.player.play(songs, i) },
+                        detail = if (indices.size == 1) listOfNotNull(songs[i].artistLine(), record.album).joinToString(" · ") else null,
+                        coverArtId = record.coverArtId.takeIf { indices.size == 1 },
+                        // The number takes the room of a lone song's cover, so every title in the list starts at one edge.
+                        numberWidth = PlatterSpacing.TrackCover + 12.dp,
+                    )
                 }
             }
         }

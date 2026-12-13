@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,10 +42,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.platter.desktop.AppController
-import androidx.compose.runtime.withFrameNanos
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -62,18 +64,18 @@ enum class WaveMode { Idle, Loading, Playing, Paused }
  */
 @Composable
 fun WaveCard(app: AppController) {
-    val player by app.player.state.collectAsState()
+    val playback by app.player.observePlayback { it.current?.id to it.isPlaying }
     val vibe by app.waveState.vibe.collectAsState()
 
-    val current = player.current
-    val onWave = app.waveState.isWaveTrack(current?.id)
+    val (currentId, playing) = playback
+    val onWave = app.waveState.isWaveTrack(currentId)
     val mode = when {
         app.waveStarting -> WaveMode.Loading
         !onWave -> WaveMode.Idle
-        player.isPlaying -> WaveMode.Playing
+        playing -> WaveMode.Playing
         else -> WaveMode.Paused
     }
-    val info = app.waveState.info(current?.id)
+    val info = app.waveState.info(currentId)
     val subtitle = when (mode) {
         WaveMode.Loading -> t("Tuning in to your wave…")
         WaveMode.Idle -> t("An endless stream shaped by your taste")
@@ -129,23 +131,27 @@ fun WaveCard(app: AppController) {
 @Composable
 fun WaveCanvas(mode: WaveMode, tempo: Double?, energy: Double?, modifier: Modifier = Modifier) {
     val sim = remember { WaveSim() }
-    var frame by remember { mutableStateOf(0L) }
+    var frame by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(mode, tempo, energy) {
+    var inView by remember { mutableStateOf(false) }
+    val visible = LocalPlaybackVisible.current && inView
+    val clock = LocalPlaybackClock.current
+    LaunchedEffect(mode, tempo, energy, visible, clock) {
         sim.setMode(mode, tempo, energy)
+        if (!visible) return@LaunchedEffect
         // Frames only while something moves: a paused wave that has settled costs nothing.
-        var last = 0L
-        do {
-            withFrameNanos { t ->
-                val dt = if (last == 0L) 0.0 else min(0.05, (t - last) / 1e9)
-                last = t
-                sim.step(dt)
-                frame = t
-            }
-        } while (sim.isMoving())
+        var last = clock.nanoTime()
+        frame = last
+        while (sim.isMoving()) {
+            val t = clock.nextFrame(slow = mode == WaveMode.Idle)
+            val dt = min(0.1, (t - last) / 1e9)
+            last = t
+            sim.step(dt)
+            frame = t
+        }
     }
 
-    Canvas(modifier) {
+    Canvas(modifier.onGloballyPositioned { inView = !it.boundsInWindow().isEmpty }) {
         @Suppress("UNUSED_EXPRESSION") frame
         sim.draw(this)
     }

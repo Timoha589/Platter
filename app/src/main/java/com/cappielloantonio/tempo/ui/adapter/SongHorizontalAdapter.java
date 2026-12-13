@@ -132,7 +132,9 @@ public class SongHorizontalAdapter extends RecyclerView.Adapter<SongHorizontalAd
                 )
         );
 
-        holder.item.trackNumberTextView.setText(MusicUtil.getReadableTrackNumber(holder.itemView.getContext(), song.getTrack()));
+        if (!showCoverArt) {
+            holder.item.trackNumberTextView.setText(MusicUtil.getReadableTrackNumber(holder.itemView.getContext(), song.getTrack()));
+        }
 
         Integer badge = badges.get(song.getId());
 
@@ -192,9 +194,9 @@ public class SongHorizontalAdapter extends RecyclerView.Adapter<SongHorizontalAd
 
     public void setItems(List<Child> songs) {
         this.songsFull = songs != null ? songs : Collections.emptyList();
-        this.multiDisc = songsFull.stream().map(Child::getDiscNumber).filter(Objects::nonNull).distinct().count() > 1;
+        this.multiDisc = !showCoverArt && songsFull.stream().map(Child::getDiscNumber)
+                .filter(Objects::nonNull).distinct().limit(2).count() > 1;
         filtering.filter(currentFilter);
-        notifyDataSetChanged();
     }
 
     /** Updates a search list whose results have already been filtered and ranked. */

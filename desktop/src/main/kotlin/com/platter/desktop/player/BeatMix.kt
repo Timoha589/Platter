@@ -1,6 +1,6 @@
 package com.platter.desktop.player
 
-import com.platter.automix.LocalBeatGrid
+import com.platter.automix.AutoMixPlanner
 import com.platter.automix.MixTempo
 import com.platter.desktop.api.Song
 import com.platter.search.RecordingMetadata
@@ -19,5 +19,5 @@ internal object BeatMix {
     fun sameDuration(expectedMs: Long, actualMs: Long) = MixTempo.sameDuration(expectedMs, actualMs)
 
     fun plan(from: Song, durationMs: Long, fade: CrossfadePlan): BeatMixPlan? =
-        LocalBeatGrid.plan(from.mixMetadata(), fade.to.mixMetadata(), durationMs, fade.window())
+        AutoMixPlanner.beatMix(from.mixMetadata(), fade.to.mixMetadata(), durationMs, fade.window(), null, null, 0).mix
 }

@@ -5,6 +5,10 @@ package com.platter.desktop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
@@ -43,6 +47,12 @@ import com.platter.desktop.api.Auth
 import com.platter.desktop.api.Credentials
 import com.platter.desktop.api.Song
 import com.platter.desktop.data.SettingsStore
+import com.platter.desktop.offline.Transfer
+import com.platter.desktop.player.PlayQueue
+import com.platter.desktop.ui.LocalPlaybackVisible
+import com.platter.desktop.ui.controls
+import com.platter.desktop.ui.currentTrackId
+import com.platter.desktop.ui.timeline
 import com.platter.desktop.ui.PlatterColors
 import com.platter.desktop.ui.PlatterTheme
 import com.platter.desktop.ui.Shell
@@ -662,6 +672,90 @@ class InteractionTest {
             step()
             assertTrue(app.downloadedSongs().isEmpty())
             app.shutdown()
+        }
+    }
+
+    @Test
+    fun `position updates only refresh the visible timeline and track changes reach the controls`() = FakeSubsonic().use { fake ->
+        runDesktopComposeUiTest(320, 160) {
+            val app = app(fake)
+            val player = app.player
+            val queue = PlayQueue(listOf(Song().apply { id = "a" }, Song().apply { id = "b" }), 0)
+            val visible = mutableStateOf(true)
+            val tracks = mutableListOf<String?>()
+            val controls = mutableListOf<Int>()
+            val positions = mutableListOf<Long>()
+            @Composable fun Track() {
+                val id = player.currentTrackId().value
+                SideEffect { tracks += id }
+            }
+            @Composable fun Controls() {
+                val index = player.controls().value.queue.index
+                SideEffect { controls += index }
+            }
+            @Composable fun Timeline() {
+                val position = player.timeline().positionMs
+                SideEffect { positions += position }
+            }
+            try {
+                player.restore(queue, 0)
+                setContent {
+                    Track()
+                    Controls()
+                    CompositionLocalProvider(LocalPlaybackVisible provides visible.value) { Timeline() }
+                }
+                waitForIdle()
+                val initialTracks = tracks.size
+                val initialControls = controls.size
+                runOnIdle { player.restore(queue, 500) }
+                waitForIdle()
+                assertEquals(500L, positions.last())
+                assertEquals(initialTracks, tracks.size)
+                assertEquals(initialControls, controls.size)
+                runOnIdle { visible.value = false }
+                waitForIdle()
+                runOnIdle { player.restore(queue.jumpTo(1), 900) }
+                waitForIdle()
+                assertEquals("b", tracks.last())
+                assertEquals(1, controls.last())
+                assertEquals(500L, positions.last())
+                runOnIdle { visible.value = true }
+                waitForIdle()
+                assertEquals(900L, positions.last())
+            } finally {
+                app.shutdown()
+            }
+        }
+    }
+
+    @Test
+    fun `downloads update progress and failures without changing the transfer list`() = FakeSubsonic().use { fake ->
+        runDesktopComposeUiTest(1280, 800) {
+            val app = app(fake)
+            try {
+                app.navigate(Screen.Downloads)
+                open(app)
+                val transfers = app.downloader.transfers
+                runOnIdle { transfers["first"] = Transfer.Active(0.25f) }
+                step(3)
+                onNodeWithText("25%").assertIsDisplayed()
+                runOnIdle { transfers["first"] = Transfer.Active(0.75f) }
+                step(3)
+                onNodeWithText("75%").assertIsDisplayed()
+                runOnIdle { transfers["first"] = Transfer.Failed("Interrupted") }
+                step(3)
+                onNodeWithText("Interrupted").assertIsDisplayed()
+                onNodeWithText("Retry failed").assertIsDisplayed()
+                runOnIdle { transfers["first"] = Transfer.Queued }
+                step(3)
+                onAllNodesWithText("Retry failed").assertCountEquals(0)
+                onNodeWithText("Waiting").assertIsDisplayed()
+                runOnIdle { transfers.clear() }
+                step(3)
+                onAllNodesWithText("In progress").assertCountEquals(0)
+            } finally {
+                app.shutdown()
+            }
         }
     }
 

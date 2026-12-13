@@ -3,6 +3,7 @@ package com.platter.desktop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -23,6 +24,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.platter.desktop.data.SettingsStore
 import com.platter.desktop.log.AppLog
 import com.platter.desktop.ui.PlatterColors
+import com.platter.desktop.ui.LocalPlaybackVisible
 import com.platter.desktop.ui.isForegroundWindow
 import com.platter.desktop.ui.PlatterTheme
 import com.platter.desktop.ui.windowIcons
@@ -120,7 +122,9 @@ private fun runApp() = application {
         }
         PlatterTheme {
             androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(PlatterColors.Black)) {
-                if (app.client == null) LoginScreen(app) else Shell(app)
+                CompositionLocalProvider(LocalPlaybackVisible provides !window.isMinimized) {
+                    if (app.client == null) LoginScreen(app) else Shell(app)
+                }
             }
         }
     }

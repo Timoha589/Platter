@@ -16,7 +16,11 @@ internal data class BeatMixPlan(
     val phaseAdvanceMs: Long = 0,
     val outgoingBeatPeriodMs: Double? = null,
     val bassHandoffMs: Long? = null,
+    val inferredBass: Boolean = false,
+    val timedVocalExit: Boolean = false,
+    val energy: TransitionEnergy? = null,
 ) {
+    val outgoingVocal get() = timedVocalExit || StructureMix.isVocal(exitSection)
     val initialOutgoingRate: Float get() = MixTempo.initialOutgoingRate(tempoRatio)
 
     fun launchMs(cue: Long = incomingStartMs) =
@@ -49,7 +53,7 @@ internal object MixTempo {
     const val TEMPO_STEP = 0.0005f
     const val RATE_TOLERANCE = 0.005f
     const val RAMP_LEAD_MS = 2_000L
-    private const val SETTLE_LEAD_MS = 400L
+    const val SETTLE_LEAD_MS = 400L
     private const val MIN_RATE = 0.90
     private const val MAX_RATE = 1.10
     private val trackRates = MIN_RATE..MAX_RATE

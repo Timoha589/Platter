@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -49,7 +50,8 @@ internal fun SkeletonGroup(modifier: Modifier = Modifier, content: @Composable (
         Box(modifier) { content() }
         return
     }
-    val opacity = rememberInfiniteTransition(label = "skeleton").animateFloat(
+    val opacity = if (!LocalPlaybackVisible.current) rememberUpdatedState(0.65f)
+    else rememberInfiniteTransition(label = "skeleton").animateFloat(
         initialValue = 0.65f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),

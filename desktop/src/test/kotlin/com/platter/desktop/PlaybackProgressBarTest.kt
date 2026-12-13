@@ -4,6 +4,7 @@ package com.platter.desktop
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.platform.testTag
@@ -18,6 +19,8 @@ import com.platter.desktop.player.PlayQueue
 import com.platter.desktop.player.PlayerState
 import com.platter.desktop.player.TimelineOverlap
 import com.platter.desktop.ui.PlaybackProgressBar
+import com.platter.desktop.ui.LocalPlaybackClock
+import com.platter.desktop.ui.PlaybackClock
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -80,8 +83,11 @@ class PlaybackProgressBarTest {
             incomingOverlap = TimelineOverlap(10_000L..30_000L, FadeMode.AutoMixFallback),
             upcomingOverlap = TimelineOverlap(60_000L..69_000L, FadeMode.AutoMix),
         )
+        val clock = PlaybackClock { mainClock.currentTime * 1_000_000L }
         setContent {
-            PlaybackProgressBar(state.copy(isPlaying = playing.value), {}, Modifier.fillMaxWidth().testTag("timeline"))
+            CompositionLocalProvider(LocalPlaybackClock provides clock) {
+                PlaybackProgressBar(state.copy(isPlaying = playing.value), {}, Modifier.fillMaxWidth().testTag("timeline"))
+            }
         }
         mainClock.advanceTimeBy(760)
         val early = timelinePixels()

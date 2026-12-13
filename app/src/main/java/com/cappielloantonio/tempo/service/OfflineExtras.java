@@ -49,6 +49,7 @@ public final class OfflineExtras {
     private static final String TAG = "OfflineExtras";
 
     private static final String COVER_DIRECTORY = "covers";
+    private static final CoverIndex coverIndex = new CoverIndex();
 
     /*
      * A cover is saved as soon as a download is asked for, while the record
@@ -91,7 +92,7 @@ public final class OfflineExtras {
             new LyricsRepository().deleteAll();
 
             File[] covers = coverDirectory(app).listFiles();
-            if (covers != null) for (File cover : covers) cover.delete();
+            if (covers != null) for (File cover : covers) coverIndex.delete(cover);
         });
     }
 
@@ -104,6 +105,8 @@ public final class OfflineExtras {
         Context app = context.getApplicationContext();
 
         executor.execute(() -> {
+            coverIndex.scan(coverDirectory(app));
+
             if (NetworkUtil.isOffline()) return;
 
             DownloadDao downloadDao = AppDatabase.getInstance().downloadDao();
@@ -125,7 +128,9 @@ public final class OfflineExtras {
     /** The cover kept with a download, or null when none is. */
     @Nullable
     public static File keptCover(Context context, String coverArtId) {
-        File cover = coverFile(context, coverArtId);
+        String name = CoverIndex.fileName(coverArtId);
+        if (!coverIndex.mayContain(name)) return null;
+        File cover = new File(coverDirectory(context), name);
         return cover.isFile() ? cover : null;
     }
 
@@ -133,22 +138,18 @@ public final class OfflineExtras {
         return new File(context.getFilesDir(), COVER_DIRECTORY);
     }
 
-    private static File coverFile(Context context, String coverArtId) {
-        return new File(coverDirectory(context), coverArtId.replaceAll("[^A-Za-z0-9._-]", "_"));
-    }
-
     @WorkerThread
     private static void saveCover(Context context, @Nullable String coverArtId) {
         if (coverArtId == null) return;
 
-        File cover = coverFile(context, coverArtId);
+        File cover = new File(coverDirectory(context), CoverIndex.fileName(coverArtId));
         File partial = new File(cover.getPath() + ".part");
 
         if (cover.isFile()) {
             if (isImage(cover)) return;
 
             // Left by a build that kept whatever the server sent; asked for again below.
-            cover.delete();
+            coverIndex.delete(cover);
         }
 
         try {
@@ -170,7 +171,7 @@ public final class OfflineExtras {
             copy(fetched, partial);
 
             // Renamed into place, so a half-written file is never taken for a cover.
-            if (!partial.renameTo(cover)) partial.delete();
+            if (!coverIndex.publish(partial, cover)) partial.delete();
         } catch (ExecutionException | IOException e) {
             Log.w(TAG, "Cover " + coverArtId + " could not be saved", e);
             partial.delete();
@@ -187,13 +188,13 @@ public final class OfflineExtras {
 
         Set<String> inUse = new HashSet<>();
         for (String coverArtId : AppDatabase.getInstance().downloadDao().getCoverArtIds()) {
-            inUse.add(coverFile(context, coverArtId).getName());
+            inUse.add(CoverIndex.fileName(coverArtId));
         }
 
         long now = System.currentTimeMillis();
 
         for (File cover : covers) {
-            if (!inUse.contains(cover.getName()) && now - cover.lastModified() > PRUNE_GRACE_MS) cover.delete();
+            if (!inUse.contains(cover.getName()) && now - cover.lastModified() > PRUNE_GRACE_MS) coverIndex.delete(cover);
         }
     }
 

@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.platter.desktop.AppController
+import com.platter.desktop.ui.currentTrackId
 import com.platter.desktop.AppDialog
 import com.platter.desktop.Screen
 import com.platter.desktop.api.Album
@@ -124,7 +124,7 @@ private fun LazyListScope.trackItems(
 fun AlbumPage(app: AppController, id: String) {
     val client = app.client ?: return
     val loader = rememberLoader(client to id) { client.album(id) }
-    val player by app.player.state.collectAsState()
+    val currentId by app.player.currentTrackId()
 
     LoadView(loader, loading = { DetailSkeleton(200.dp) { SkeletonTracks(coverSize = null) } }) { album ->
         val songs = album.songs.orEmpty()
@@ -165,7 +165,7 @@ fun AlbumPage(app: AppController, id: String) {
                     },
                 )
             }
-            trackItems(app, songs, player.current?.id) { i, song -> (song.track ?: (i + 1)).toString() }
+            trackItems(app, songs, currentId) { i, song -> (song.track ?: (i + 1)).toString() }
             item { Spacer(Modifier.height(24.dp)) }
         }
     }
@@ -175,7 +175,7 @@ fun AlbumPage(app: AppController, id: String) {
 fun ArtistPage(app: AppController, id: String) {
     val client = app.client ?: return
     val loader = rememberLoader(client to id) { client.artist(id) }
-    val player by app.player.state.collectAsState()
+    val currentId by app.player.currentTrackId()
 
     LoadView(loader, loading = { DetailSkeleton(192.dp, CircleShape) { SkeletonGrid() } }) { artist ->
         // Albums newest first; the rest of the page arrives on its own, and a server without agents just has less.
@@ -226,7 +226,7 @@ fun ArtistPage(app: AppController, id: String) {
                         SectionHeader(t("Popular"), Modifier.padding(horizontal = PlatterSpacing.Bleed))
                         val shown = if (showAllTop) top else top.take(TOP_AT_FIRST)
                         shown.forEachIndexed { i, song ->
-                            TrackRow(app, song, "${i + 1}", isCurrent = song.id != null && song.id == player.current?.id, onPlay = { app.player.play(top, i) }, coverArtId = song.coverArtId)
+                            TrackRow(app, song, "${i + 1}", isCurrent = song.id != null && song.id == currentId, onPlay = { app.player.play(top, i) }, coverArtId = song.coverArtId)
                         }
                         if (top.size > TOP_AT_FIRST) {
                             Row(Modifier.padding(top = 8.dp, start = 12.dp)) { Chip(if (showAllTop) t("Show fewer") else t("Show more"), false) { showAllTop = !showAllTop } }
@@ -242,7 +242,7 @@ fun ArtistPage(app: AppController, id: String) {
                 item(span = { GridItemSpan(maxLineSpan) }) { TrackSectionSkeleton(t("Collaborations"), COLLABORATIONS_AT_FIRST) }
             } else {
                 val songs = (collaborations as? Load.Ready)?.value.orEmpty()
-                collaborationItems(app, songs, player.current?.id, showAllCollaborations) { showAllCollaborations = !showAllCollaborations }
+                collaborationItems(app, songs, currentId, showAllCollaborations) { showAllCollaborations = !showAllCollaborations }
             }
 
             val similar = info?.similarArtists.orEmpty()
@@ -325,7 +325,7 @@ private fun LazyGridScope.collaborationItems(app: AppController, songs: List<Son
 fun CollaboratorPage(app: AppController, name: String) {
     val client = app.client ?: return
     val loader = rememberLoader(client to "collaborator:$name") { app.collaborations(name) }
-    val player by app.player.state.collectAsState()
+    val currentId by app.player.currentTrackId()
 
     LoadView(loader, loading = {
         DetailSkeleton(192.dp, CircleShape) { TrackSectionSkeleton(t("Collaborations"), 5) }
@@ -354,7 +354,7 @@ fun CollaboratorPage(app: AppController, name: String) {
             }
             itemsIndexed(songs) { i, song ->
                 Column(Modifier.padding(horizontal = 12.dp)) {
-                    TrackRow(app, song, "${i + 1}", isCurrent = song.id != null && song.id == player.current?.id, onPlay = { app.player.play(songs, i) }, coverArtId = song.coverArtId)
+                    TrackRow(app, song, "${i + 1}", isCurrent = song.id != null && song.id == currentId, onPlay = { app.player.play(songs, i) }, coverArtId = song.coverArtId)
                 }
             }
             item { Spacer(Modifier.height(24.dp)) }

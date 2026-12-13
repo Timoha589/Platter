@@ -10,7 +10,7 @@ import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.content.res.AppCompatResources;
+import androidx.annotation.DrawableRes;
 import androidx.core.content.ContextCompat;
 
 import com.bumptech.glide.Glide;
@@ -73,10 +73,11 @@ public class CustomGlideRequest {
     }
 
     public static RequestOptions createRequestOptions(Context context, String item, ResourceType type) {
+        int fallback = getPlaceholder(type);
         RequestOptions options = new RequestOptions()
                 .placeholder(new ColorDrawable(placeholderColor(context)))
-                .fallback(getPlaceholder(context, type))
-                .error(getPlaceholder(context, type))
+                .fallback(fallback)
+                .error(fallback)
                 .diskCacheStrategy(DEFAULT_DISK_CACHE_STRATEGY)
                 .signature(new ObjectKey(item != null ? item : 0));
 
@@ -95,28 +96,29 @@ public class CustomGlideRequest {
         return ContextCompat.getColor(context, R.color.artworkPlaceholderColor);
     }
 
-    @Nullable
-    private static Drawable getPlaceholder(Context context, ResourceType type) {
+    // Let Glide inflate the vector only if artwork is missing or the request fails.
+    @DrawableRes
+    private static int getPlaceholder(ResourceType type) {
         switch (type) {
             case Album:
-                return AppCompatResources.getDrawable(context, R.drawable.ic_placeholder_album);
+                return R.drawable.ic_placeholder_album;
             case Artist:
-                return AppCompatResources.getDrawable(context, R.drawable.ic_placeholder_artist);
+                return R.drawable.ic_placeholder_artist;
             case Folder:
-                return AppCompatResources.getDrawable(context, R.drawable.ic_placeholder_folder);
+                return R.drawable.ic_placeholder_folder;
             case Directory:
-                return AppCompatResources.getDrawable(context, R.drawable.ic_placeholder_directory);
+                return R.drawable.ic_placeholder_directory;
             case Playlist:
-                return AppCompatResources.getDrawable(context, R.drawable.ic_placeholder_playlist);
+                return R.drawable.ic_placeholder_playlist;
             case Podcast:
-                return AppCompatResources.getDrawable(context, R.drawable.ic_placeholder_podcast);
+                return R.drawable.ic_placeholder_podcast;
             case Radio:
-                return AppCompatResources.getDrawable(context, R.drawable.ic_placeholder_radio);
+                return R.drawable.ic_placeholder_radio;
             case Song:
-                return AppCompatResources.getDrawable(context, R.drawable.ic_placeholder_song);
+                return R.drawable.ic_placeholder_song;
             default:
             case Unknown:
-                return new ColorDrawable(placeholderColor(context));
+                return R.color.artworkPlaceholderColor;
         }
     }
 

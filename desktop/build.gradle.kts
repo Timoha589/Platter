@@ -7,7 +7,7 @@ plugins {
 }
 
 /** The one place the version is written: the installer, the running app (`-Dplatter.version`) and the updater all read it. */
-val platterVersion = "1.1.9"
+val platterVersion = "1.2.0"
 
 group = "com.platter"
 version = platterVersion
@@ -133,6 +133,17 @@ tasks.test {
     // The bundle test plays through the bundle alone.
     dependsOn(prepareVlc)
     systemProperty("platter.test.vlcBundle", layout.buildDirectory.dir("vlc-resources/windows-x64/vlc").get().asFile.path)
+}
+
+tasks.register<JavaExec>("autoMixSnapshot") {
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "com.platter.desktop.AutoMixSnapshotKt"
+    val snapshot = providers.gradleProperty("snapshot")
+    val fixture = providers.gradleProperty("fixture")
+    doFirst {
+        args(rootProject.file("../experiments").absolutePath, file(snapshot.get()).absolutePath)
+        fixture.orNull?.let { args(file(it).absolutePath) }
+    }
 }
 
 tasks.register<JavaExec>("autoMixOutputProbe") {

@@ -24,7 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.platter.desktop.AppController
+import com.platter.desktop.ui.currentTrackId
 import com.platter.desktop.AppDialog
 import com.platter.desktop.api.PodcastChannel
 import com.platter.desktop.api.PodcastEpisode
@@ -54,7 +54,7 @@ fun PodcastPage(app: AppController, id: String) {
     val client = app.client ?: return
     // A download asked for, an episode deleted, a refresh: each bumps the version and the page loads again.
     val loader = rememberLoader(Triple(client, id, app.podcastVersion)) { client.podcastChannel(id) }
-    val player by app.player.state.collectAsState()
+    val currentId by app.player.currentTrackId()
 
     LoadView(loader, loading = {
         DetailSkeleton(200.dp) {
@@ -101,7 +101,7 @@ fun PodcastPage(app: AppController, id: String) {
                 }
             }
             itemsIndexed(episodes) { i, episode ->
-                EpisodeRow(app, channel, episodes, i, current = episode.isDownloaded && episode.streamId == player.current?.id)
+                EpisodeRow(app, channel, episodes, i, current = episode.isDownloaded && episode.streamId == currentId)
             }
             item { Spacer(Modifier.height(24.dp)) }
         }

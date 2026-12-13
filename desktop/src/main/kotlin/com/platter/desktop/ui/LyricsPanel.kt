@@ -2,6 +2,7 @@ package com.platter.desktop.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -31,7 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -42,7 +42,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -67,6 +66,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import com.platter.desktop.AppController
 import com.platter.desktop.api.LyricsPicker
 import com.platter.desktop.api.SongLyrics
@@ -130,7 +130,9 @@ fun LyricsPanel(app: AppController, centered: Boolean = false) {
 /** The words of what is playing, or why there are none: the part of the panel under its heading, which the full-screen player shows too. */
 @Composable
 fun LyricsView(app: AppController, modifier: Modifier = Modifier.fillMaxSize(), centered: Boolean = false, textScale: Float = 1f) {
-    val s by app.player.state.collectAsState()
+    // Keep the loaded lyrics and scroll position while covered, without animating line
+    // changes for a second, invisible copy of the song.
+    val s = app.player.timeline()
     val song = s.current
 
     Box(modifier) {
@@ -198,11 +200,16 @@ private fun LyricsBody(app: AppController, lyrics: SongLyrics, playerState: Play
     val texts = remember(lyrics) { if (synced) timed.map { it.value.orEmpty() } else lyrics.lines }
     val introRows = timed.size - layer?.line.orEmpty().size
     val hasCues = lyrics.karaokeByLine.isNotEmpty()
-    val playingCues = hasCues && playerState.isPlaying
-    val framePosition = remember(playerState.timelineRevision) { mutableLongStateOf(app.player.lyricsPositionMs()) }
-    LaunchedEffect(playingCues, framePosition) {
+    val visible = LocalPlaybackVisible.current
+    val playbackClock = LocalPlaybackClock.current
+    val playingCues = visible && hasCues && playerState.isPlaying
+    val framePosition = remember(playerState.timelineRevision, playingCues) { mutableLongStateOf(app.player.lyricsPositionMs()) }
+    LaunchedEffect(playingCues, framePosition, playbackClock) {
         if (playingCues) {
-            while (true) withFrameMillis { framePosition.longValue = app.player.lyricsPositionMs() }
+            while (true) {
+                playbackClock.nextFrame()
+                framePosition.longValue = app.player.lyricsPositionMs()
+            }
         }
     }
     val settledPosition = rememberUpdatedState(if (hasCues) app.player.lyricsPositionMs() else playerState.positionMs)
@@ -242,8 +249,8 @@ private fun LyricsBody(app: AppController, lyrics: SongLyrics, playerState: Play
         val fontSize = ((maxWidth.value * 0.075f).coerceIn(22f, 34f) * textScale).sp
 
         // Moving the column is one jump, and the pour into place is drawn on top of it.
-        LaunchedEffect(active, browsing) {
-            if (!synced || active < 0 || browsing) return@LaunchedEffect
+        LaunchedEffect(active, browsing, visible) {
+            if (!visible || !synced || active < 0 || browsing) return@LaunchedEffect
             val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == active }
             val delta = item?.let { it.offset - (listState.layoutInfo.viewportStartOffset + anchorPx).toFloat() }
             if (!placed || delta == null || abs(delta) > heightPx * 1.5f) {
@@ -252,7 +259,7 @@ private fun LyricsBody(app: AppController, lyrics: SongLyrics, playerState: Play
                 listState.scrollToItem(active)
                 return@LaunchedEffect
             }
-            val t = withFrameMillis { it }
+            val t = playbackClock.nanoTime() / 1_000_000L
             withContext(NonCancellable) {
                 listState.scrollBy(delta)
                 motion.now = t
@@ -260,10 +267,15 @@ private fun LyricsBody(app: AppController, lyrics: SongLyrics, playerState: Play
             }
         }
         // The clock the lines are read against ticks once a frame for as long as any move is under way, and sleeps otherwise.
-        LaunchedEffect(motion) {
+        LaunchedEffect(motion, visible, playbackClock) {
+            if (!visible) {
+                motion.moves = emptyList()
+                placed = false
+                return@LaunchedEffect
+            }
             while (true) {
                 if (motion.moves.isEmpty()) snapshotFlow { motion.moves.isNotEmpty() }.first { it }
-                val t = withFrameMillis { it }
+                val t = playbackClock.nextFrame() / 1_000_000L
                 motion.now = t
                 val live = motion.moves.filter { t - it.start < MOVE_TOTAL_MS }
                 if (live.size != motion.moves.size) motion.moves = live
@@ -300,6 +312,36 @@ private fun gapFill(timed: List<com.platter.desktop.api.LyricLine>, i: Int, cloc
     return if (start == null || end == null || end <= start) 0f else ((clock - start).toFloat() / (end - start)).coerceIn(0f, 1f)
 }
 
+private data class LineStyle(val alpha: Float, val blur: Float, val scale: Float)
+
+/** Match the original tween, sampling all three properties together on the scrolling clock. */
+@Composable
+private fun lineStyle(target: LineStyle): androidx.compose.runtime.State<LineStyle> {
+    val style = remember { mutableStateOf(target) }
+    val clock = LocalPlaybackClock.current
+    val visible = LocalPlaybackVisible.current
+    LaunchedEffect(target, clock, visible) {
+        val from = style.value
+        if (from == target || !visible) {
+            style.value = target
+            return@LaunchedEffect
+        }
+        val start = clock.nanoTime()
+        while (true) {
+            val fraction = (clock.nextFrame() - start) / (LINE_MS * 1_000_000f)
+            if (fraction >= 1f) break
+            val t = FastOutSlowInEasing.transform(fraction)
+            style.value = LineStyle(
+                lerp(from.alpha, target.alpha, t),
+                lerp(from.blur, target.blur, t),
+                lerp(from.scale, target.scale, t),
+            )
+        }
+        style.value = target
+    }
+    return style
+}
+
 @Composable
 private fun LyricRow(
     text: String,
@@ -321,17 +363,16 @@ private fun LyricRow(
     val sung = !synced || index == active
     val calm = browsing || hovered
 
-    val alpha by animateFloatAsState(
-        when {
+    val appearance by lineStyle(LineStyle(
+        alpha = when {
             !synced -> UNSYNCED_ALPHA
             sung || karaoke != null -> 1f
             calm -> BROWSE_ALPHA
             else -> INACTIVE_ALPHA
         },
-        tween(LINE_MS),
-    )
-    val blur by animateFloatAsState(if (sung || calm) 0f else min(abs(index - active), BLUR_LINES) * BLUR_STEP_DP, tween(LINE_MS))
-    val scale by animateFloatAsState(if (sung) 1f else INACTIVE_SCALE, tween(LINE_MS))
+        blur = if (sung || calm) 0f else min(abs(index - active), BLUR_LINES) * BLUR_STEP_DP,
+        scale = if (sung) 1f else INACTIVE_SCALE,
+    ))
     val wash by animateColorAsState(if (hovered && onSeek != null) Color.White.copy(alpha = 0.1f) else Color.Transparent, tween(160))
 
     Box(
@@ -340,12 +381,13 @@ private fun LyricRow(
             // Drawn into a layer, so the words are rasterised once and the animation only stretches, moves and blurs the picture.
             .graphicsLayer {
                 translationY = motion.shift(index)
-                scaleX = scale
-                scaleY = scale
+                val style = appearance
+                scaleX = style.scale
+                scaleY = style.scale
                 // Lines shrink toward the edge they are read from: the left one, or the middle when they are centred.
                 transformOrigin = TransformOrigin(if (centered) 0.5f else 0f, 0.5f)
-                this.alpha = alpha
-                val radius = blur * density
+                alpha = style.alpha
+                val radius = style.blur * density
                 renderEffect = if (radius > 0.05f) BlurEffect(radius, radius, TileMode.Decal) else null
             }
             .then(if (onSeek != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)

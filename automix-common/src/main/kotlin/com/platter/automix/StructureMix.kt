@@ -9,16 +9,31 @@ import kotlin.math.roundToLong
 internal object StructureMix {
     private val backing = setOf("intro", "inst", "solo", "outro", "break")
     private val vocals = setOf("verse", "chorus", "bridge")
-    private val phraseBars = listOf(16, 12, 8, 4)
-    private val preferredOverlapMs = 12_000L..18_000L
+    private val phraseBars = listOf(8, 4, 2, 1, 12, 16)
     private const val EARLY_HANDOFF_MS = 45_000L
     private const val MAX_VOCAL_OVERLAP_MS = 400L
 
-    data class Selection(val mix: BeatMixPlan?, val detail: String)
+    data class Selection(val mix: BeatMixPlan?, val detail: String, val window: FadeWindow? = null)
 
     private data class Phrase(val first: Int, val label: String?, val vocal: TrackSection? = null)
-    private data class Alignment(val beats: Int, val errorMs: Double, val outgoingIndex: Int, val incomingIndex: Int)
-    private enum class PhraseResult { Compatible, Tempo, Grid, Vocals }
+    private enum class PhraseResult { Compatible, Tempo, Grid, Vocals, SkippedAudio }
+
+    // Measure the cut from the audible edge. Leave room for section timestamps rounded
+    // to the nearest downbeat, but never jump over a verse to reach an instrumental.
+    private const val MAX_INTRO_CUT_MS = 8_000L
+    private const val MAX_OUTRO_CUT_MS = 16_000L
+    private const val SECTION_TOLERANCE_MS = 900L
+
+    private fun cutsMusic(parts: List<TrackSection>, start: Long, end: Long, limit: Long): Boolean =
+        end - start > limit || parts.any {
+            it.label in vocals && minOf(end, it.endMs) - maxOf(start, it.startMs) > SECTION_TOLERANCE_MS
+        }
+
+    fun cutsIntro(parts: List<TrackSection>, firstSound: Long, cue: Long) =
+        cutsMusic(parts, firstSound, cue, MAX_INTRO_CUT_MS)
+
+    fun isVocal(label: String?) = label in vocals
+
     private val pitchClasses = mapOf(
         "C" to 0, "C#" to 1, "Db" to 1, "D" to 2, "D#" to 3, "Eb" to 3, "E" to 4,
         "F" to 5, "F#" to 6, "Gb" to 6, "G" to 7, "G#" to 8, "Ab" to 8, "A" to 9,
@@ -26,9 +41,16 @@ internal object StructureMix {
     )
 
     fun plan(from: TrackStructure, to: TrackStructure, durationMs: Long, incomingDurationMs: Long?, earliestMs: Long): Selection {
-        val advertised = incomingDurationMs ?: return Selection(null, "missing duration for the incoming track")
+        val options = TransitionRanking()
+        val detail = search(from, to, durationMs, incomingDurationMs, earliestMs, options)
+        return options.select(detail)
+    }
+
+    fun search(from: TrackStructure, to: TrackStructure, durationMs: Long, incomingDurationMs: Long?,
+               earliestMs: Long, options: TransitionRanking): String {
+        val advertised = incomingDurationMs ?: return "missing duration for the incoming track"
         if (!MixTempo.sameDuration(from.durationMs, durationMs) || !MixTempo.sameDuration(to.durationMs, advertised))
-            return Selection(null, "analysis duration differs from the recording")
+            return "analysis duration differs from the recording"
         val incoming = passages(to)
         val firstVocal = incoming.firstOrNull { it.label in vocals }
         val outgoing = passages(from)
@@ -45,7 +67,7 @@ internal object StructureMix {
             else -> "bass entries v${bass.version}: ${bassMarkers.size} detected"
         }
         if (inBars.isEmpty() || outBars.isEmpty() || inBeats.isEmpty() || outBeats.isEmpty())
-            return Selection(null, "missing beat grid; $bassStatus")
+            return "missing beat grid; $bassStatus"
         val outLevels = from.barLevels?.takeIf { it.covers(outBars) }
         val inLevels = to.barLevels?.takeIf { it.covers(inBars) }
         val measuredBars = outLevels != null && inLevels != null
@@ -54,158 +76,164 @@ internal object StructureMix {
         val profileCost = overlapCostPerMs(from.audioMuse, to.audioMuse)
         val firstSound = to.audioLevels?.firstSoundMs?.takeIf { it in 0..to.durationMs } ?: 0
         val lastSound = from.audioLevels?.lastSoundMs?.takeIf { it in 0..durationMs } ?: durationMs
-        var best: BeatMixPlan? = null
-        var bestCost = Double.POSITIVE_INFINITY
-        var bestEndsAtFirstVocal = false
-        var bestBass = BassHandoff(null, null)
-        var valid = 0
-        var tempoRejected = 0
-        var gridRejected = 0
-        var vocalRejected = 0
+        val earlyLimit = minOf(EARLY_HANDOFF_MS, to.durationMs / 2)
+        val boundaries = SearchStats()
+        val early = SearchStats()
+        val voices = VocalOverlap(from, to)
 
-        fun consider(entry: Phrase, exit: Phrase, count: Int, expanded: Boolean): PhraseResult {
+        fun consider(entry: Phrase, exit: Phrase, count: Int, pulse: Pulse, expanded: Boolean): PhraseResult {
             val cue = inBars[entry.first]
-            val anchor = inBars[entry.first + count]
+            val anchor = inBars[entry.first + count * pulse.inStep]
             val launch = outBars[exit.first]
-            val end = outBars[exit.first + count]
+            val end = outBars[exit.first + count * pulse.outStep]
             val overlap = end - launch
-            if (count == 2 && (!completeTwoBars(inBeats, inBars, entry.first) ||
-                    !completeTwoBars(outBeats, outBars, exit.first))) return PhraseResult.Grid
+            if (cutsIntro(incoming, firstSound, cue) || cutsMusic(outgoing, end, lastSound, MAX_OUTRO_CUT_MS))
+                return PhraseResult.SkippedAudio
             val rate = (anchor - cue).toDouble() / overlap
             if (rate !in MixTempo.supportedTempoRatios) return PhraseResult.Tempo
-            val barError = (1..count).maxOf { k ->
-                abs((inBars[entry.first + k] - cue) / rate - (outBars[exit.first + k] - launch))
-            }
-            val alignment = if (barError <= 85) beatAlignment(outBeats, inBeats, launch, end, cue, anchor, rate) else null
-            if (alignment == null) return PhraseResult.Grid
-            if (hasVocalOverlap(outgoing, incoming, launch, end, cue, anchor)) return PhraseResult.Vocals
+            val playbackRate = if (abs(anchor - cue - overlap) <= 15) 1.0 else rate
+            val alignment = alignPulse(from, to, exit.first, entry.first, count, pulse, playbackRate)
+                ?: return PhraseResult.Grid
+            val advance = alignment.advanceMs
+            val start = cue + advance
+            val stop = anchor + advance
+            val actualLaunch = end - ((anchor - cue) / playbackRate).roundToLong()
+            if (actualLaunch < earliestMs || end - actualLaunch < AutoMixPlanner.MIN_FADE_MS ||
+                start < 0 || stop > to.durationMs || cutsIntro(incoming, firstSound, start)) return PhraseResult.SkippedAudio
+            if (from.vocalTiming?.cutsEnding(end) == true || to.vocalTiming?.skipsOpening(start) == true)
+                return PhraseResult.SkippedAudio
+            if (!voices.bothComplete && hasVocalOverlap(outgoing, incoming, actualLaunch, end, start, stop))
+                return PhraseResult.Vocals
+            val timedExit = from.vocalTiming?.sings(actualLaunch, end) == true
+            if (count > 8 && (timedExit || to.vocalTiming?.sings(start, stop) == true ||
+                    clipsVocal(outgoing, launch, end) || clipsVocal(incoming, cue, anchor))) return PhraseResult.Vocals
+            if (count > 8 && (alignment.gridErrorMs > 20 || alignment.afterMs > 20)) return PhraseResult.Grid
 
             val endsAtFirstVocal = entry.vocal != null && entry.vocal == firstVocal
-            val preferFirstVocal = !expanded && !measuredBars
-            if (preferFirstVocal && bestEndsAtFirstVocal && !endsAtFirstVocal) return PhraseResult.Compatible
+            val vocalBonus = if (!endsAtFirstVocal) 0 else if (!expanded && !measuredBars) 6_000 else 3_000
             val period = overlap.toDouble() / alignment.beats
-            val terminalBass = bass?.version == 2 && nearest(bassMarkers, anchor, 45) != null && exit.label in backing &&
-                end - period < lastSound && outgoing.none { it.label in vocals &&
-                    it.startMs < end - 90 && it.endMs > end - period } &&
+            // A chorus can also carry the beat up to a drop. Require measured bass on
+            // the outgoing side and a clear low-band onset across the incoming boundary.
+            val outEnd = exit.first + count * pulse.outStep
+            val inEnd = entry.first + count * pulse.inStep
+            val vocalExit = timedExit || isVocal(exit.label)
+            // Only tuck a short pickup under the last line, never a long intro.
+            val vocalPickup = vocalExit && count * pulse.inStep <= 4 && outgoing.any {
+                it.label == exit.label && abs(it.endMs - end) <= 90
+            } && to.vocalTiming?.sings(start, stop) != true &&
+                (outLevels?.lowDb?.getOrNull(outEnd - 1) ?: -60) >= -6 &&
+                (inLevels?.lowDb?.getOrNull(inEnd - 1) ?: 0) <= -12 &&
+                (inLevels?.lowDb?.getOrNull(inEnd) ?: -60) >= -6
+            val instrumentalTail = !vocalExit && exit.label in backing && outgoing.none {
+                it.label in vocals && it.startMs < end - 90 && it.endMs > end - period
+            }
+            val terminalBass = (vocalPickup || instrumentalTail) && bass?.version == 2 &&
+                nearest(bassMarkers, anchor, 45) != null &&
+                from.vocalTiming?.sings(end - period.roundToLong(), end) != true &&
+                end - period < lastSound &&
                 localRhythm(from, end - 2 * period.roundToLong(), end).any { it.measured &&
                     it.timeMs in (end - 2 * period.roundToLong())..end } &&
                 !locallyQuiet(from.audioLevels, end - period.roundToLong(), end)
-            val handoff = bassHandoff(bassMarkers, inBars, entry, outBars, exit, count, period, terminalBass, outLevels, inLevels)
-            val center = handoff.outgoingMs
-            val blend = PhraseBlend(overlap, period, center?.takeIf { it < end }?.minus(launch)?.toDouble(), center == end)
-            // Score in equivalent milliseconds of skipped audio.
-            val overlapCost = abs(overlap - overlap.coerceIn(preferredOverlapMs)) * 2.0
-            val tempoHintCost = tempoCost(from.audioMuse?.tempoBpm, alignment.beats * 60_000.0 / overlap) +
-                tempoCost(to.audioMuse?.tempoBpm, alignment.beats * 60_000.0 / (anchor - cue))
-            val skipped = (lastSound - end).coerceAtLeast(0) + (cue - firstSound).coerceAtLeast(0)
-            val quietOverlap = (end - maxOf(launch, lastSound)).coerceAtLeast(0) +
-                (minOf(anchor, firstSound) - cue).coerceAtLeast(0) / rate
-            val levelCost = levelCost(from.audioLevels, to.audioLevels, launch, end, cue, anchor, blend)
-            val layers = layerCost(outLevels, inLevels, outBars, exit.first, entry.first, count, center ?: (launch + end) / 2)
-            val cost = skipped + quietOverlap + levelCost + layers + overlapCost + abs(1 - rate) * 20_000 +
-                maxOf(barError, alignment.errorMs) * 50 + tempoHintCost +
-                profileCost * (overlap - 8_000).coerceAtLeast(0) + (if (exit.label in vocals) 3_000 else 0) -
-                (if (entry.vocal != null) 2_000 else 0) - (if (center != null) 2_000 else 0) -
-                (if (measuredBars && endsAtFirstVocal) 3_000 else 0)
-            if ((!preferFirstVocal || endsAtFirstVocal == bestEndsAtFirstVocal) && cost >= bestCost) return PhraseResult.Compatible
-            bestCost = cost
-            bestEndsAtFirstVocal = endsAtFirstVocal
-            // Leave the audio at native speed if stretching would only save a few milliseconds of drift.
-            val playbackRate = if (abs(anchor - cue - overlap) <= 15) 1.0 else rate
-            val phaseAdvance = phaseAdvance(from, to, alignment, end, anchor, playbackRate)
-            bestBass = handoff
-            best = BeatMixPlan(
-                end, anchor + phaseAdvance, (cue + phaseAdvance).coerceAtLeast(0), to.durationMs,
-                playbackRate, entry.label, exit.label, overlap, count, phaseAdvance,
-                outgoingBeatPeriodMs = period,
-                bassHandoffMs = bestBass.outgoingMs,
-            )
+            val bassChoice = bassHandoff(bassMarkers, inBars, entry.first, outBars, exit.first, count, pulse,
+                period, terminalBass, vocalExit, outLevels, inLevels)
+            val center = bassChoice.outgoingMs
+            val plan = BeatMixPlan(end, stop, start, to.durationMs, playbackRate, entry.label, exit.label, overlap,
+                count * pulse.outStep, advance, period, center, bassChoice.inferred, timedVocalExit = timedExit)
+            val window = FadeWindow(actualLaunch, plan.fadeDurationMs(actualLaunch, durationMs, overlap), start, to.durationMs)
+            val tempoHint = tempoCost(from.audioMuse?.tempoBpm, alignment.beats * pulse.outStep * 60_000.0 / overlap) +
+                tempoCost(to.audioMuse?.tempoBpm, alignment.beats * pulse.inStep * 60_000.0 / (anchor - cue))
+            val timing = maxOf(alignment.gridErrorMs, alignment.afterMs) * 50 +
+                (alignment.afterMs - 20).coerceAtLeast(0.0) * overlap / 40
+            val arrangement = bassChoice.layerCost + profileCost * (overlap - 8_000).coerceAtLeast(0) +
+                (if (exit.label in vocals) 3_000 else 0) - (if (entry.vocal != null) 2_000 else 0) -
+                (if (bassChoice.markerMs != null) 2_000 else 0) - vocalBonus
+            val score = score(from, to, durationMs, window, plan, bassChoice.blend, tempoHint, timing, arrangement, voices)
+            val detail = listOfNotNull(
+                "pulse $pulse, ${alignment.attacks} paired attacks",
+                alignment.beforeMs?.let { "p95 ${it.roundToInt()} -> ${alignment.afterMs.roundToInt()}ms" },
+                "handoff at first vocal (${stop}ms)".takeIf { endsAtFirstVocal },
+                "audio attack correction ${advance}ms".takeIf { advance != 0L },
+                when {
+                    bassChoice.inferred -> "bass from bar levels at ${center}ms"
+                    center != null -> "bass entry at ${bassChoice.markerMs}ms maps to ${center}ms"
+                    bassMarkers.any { it in cue..anchor } -> "no usable bass entry away from the overlap edge"
+                    bassMarkers.isNotEmpty() -> "no bass entry in the selected overlap"
+                    else -> null
+                },
+            ).joinToString("; ")
+            options.add(plan, window, score, detail)
             return PhraseResult.Compatible
         }
 
         for (count in phraseBars) {
-            val outgoingPhrases = exitPhrases(exits, outBars, count, firstExit, durationMs)
-            for (entry in entryPhrases(incoming, inBars, count, to.durationMs)) {
-                for (exit in outgoingPhrases) {
-                    when (consider(entry, exit, count, expanded = false)) {
-                        PhraseResult.Compatible -> valid++
-                        PhraseResult.Tempo -> tempoRejected++
-                        PhraseResult.Grid -> gridRejected++
-                        PhraseResult.Vocals -> vocalRejected++
-                    }
-                }
-            }
-        }
-        val earlyLimit = minOf(EARLY_HANDOFF_MS, to.durationMs / 2)
-        val standard = best
-        val earlySearch = if (measuredBars || standard == null || standard.incomingStartMs > earlyLimit) {
-            phraseBars.filter { it <= 12 }.map { count ->
-                var compatible = 0
-                var badTempo = 0
-                var badGrid = 0
-                var badVocals = 0
-                var firstRejected: String? = null
-                val entries = earlyPhrases(incoming, inBars, count, earlyLimit)
-                val alternatives = (exitPhrases(exits, outBars, count, firstExit, durationMs) +
-                    tailPhrases(exits, outBars, count, firstExit, lastSound, durationMs)).distinctBy { it.first }
+            for (pulse in Pulse.values()) {
+                if (pulse != Pulse.Normal && (count > 8 || from.beatOffsetsMs == null || to.beatOffsetsMs == null)) continue
+                val outCount = count * pulse.outStep
+                val inCount = count * pulse.inStep
+                val usualEntries = entryPhrases(incoming, inBars, inCount, to.durationMs).toList()
+                val usualExits = exitPhrases(exits, outBars, outCount, firstExit, durationMs)
+                val entries = (usualEntries + earlyPhrases(incoming, inBars, inCount, earlyLimit)).distinctBy { it.first }
+                val alternatives = (usualExits + tailPhrases(exits, outBars, outCount, firstExit, lastSound, durationMs))
+                    .distinctBy { it.first }
                 for (entry in entries) {
                     for (exit in alternatives) {
-                        val result = consider(entry, exit, count, expanded = true)
-                        when (result) {
-                            PhraseResult.Compatible -> compatible++
-                            PhraseResult.Tempo -> badTempo++
-                            PhraseResult.Grid -> badGrid++
-                            PhraseResult.Vocals -> badVocals++
-                        }
-                        if (result != PhraseResult.Compatible && firstRejected == null) {
-                            firstRejected = "$result at ${outBars[exit.first]}..${outBars[exit.first + count]}ms -> " +
-                                "${inBars[entry.first]}..${inBars[entry.first + count]}ms"
-                        }
+                        val expanded = entry !in usualEntries || exit !in usualExits
+                        val stats = if (expanded) early else boundaries
+                        val result = consider(entry, exit, count, pulse, expanded)
+                        stats.record(result, outBars[exit.first], outBars[exit.first + outCount],
+                            inBars[entry.first], inBars[entry.first + inCount])
                     }
                 }
-                "$count bars ${entries.size} entries/${alternatives.size} exits, $compatible compatible, $badTempo tempo, " +
-                    "$badGrid grid, $badVocals vocals" +
-                    firstRejected?.let { " (first rejection: $it)" }.orEmpty()
-            }.joinToString(" | ", prefix = "early search: ")
-        } else null
-        val earlyChoice = best?.takeUnless { it === standard }
-        if (best == null) {
-            val exitsForTwoBars = (exitPhrases(exits, outBars, 2, firstExit, durationMs) +
-                tailPhrases(exits, outBars, 2, firstExit, lastSound, durationMs)).distinctBy { it.first }
-            val entriesForTwoBars = (entryPhrases(incoming, inBars, 2, to.durationMs).toList() +
-                earlyPhrases(incoming, inBars, 2, earlyLimit)).distinctBy { it.first }
-            for (entry in entriesForTwoBars) {
-                for (exit in exitsForTwoBars) consider(entry, exit, 2, expanded = true)
             }
         }
-        val detail = when {
-            best?.bars == 2 -> "selected a two-bar overlap after longer phrases failed"
-            earlyChoice != null -> "selected an early handoff at ${earlyChoice.incomingBeatMs}ms"
-            valid > 0 -> "selected from $valid compatible phrases"
-            tempoRejected + gridRejected + vocalRejected > 0 ->
-                "no compatible phrases ($tempoRejected outside the tempo limit, $gridRejected with mismatched grids, " +
-                    "$vocalRejected with overlapping vocals)"
-            else -> "no eligible entry and exit phrases after ${earliestMs}ms"
-        }
-        val details = listOfNotNull(
-            detail,
-            earlySearch,
-            "$vocalRejected section-boundary pairs rejected for overlapping vocals".takeIf { vocalRejected > 0 && best != null },
-            best?.takeIf { bestEndsAtFirstVocal }?.let { "handoff at first vocal (${it.incomingBeatMs}ms)" },
-            best?.phaseAdvanceMs?.takeIf { it != 0L }?.let { "audio attack correction ${it}ms" },
-            bassStatus,
+        return listOfNotNull(
+            "boundaries: $boundaries", "early search: $early", bassStatus,
             "bar-level bass and presence available".takeIf { measuredBars },
-            best?.takeIf { bassMarkers.isNotEmpty() }?.let {
-                when {
-                    bestBass.outgoingMs != null -> "bass entry at ${bestBass.incomingMs}ms maps to ${bestBass.outgoingMs}ms"
-                    bestBass.incomingMs != null -> "bass entry at ${bestBass.incomingMs}ms is too close to the overlap edge"
-                    else -> "no bass entry in the selected overlap"
-                }
-            },
+            "timed vocal regions ${from.vocalTiming?.words?.size ?: 0}/${to.vocalTiming?.words?.size ?: 0}"
+                .takeIf { from.vocalTiming != null || to.vocalTiming != null },
             "AudioMuse features available".takeIf { from.audioMuse != null || to.audioMuse != null },
             "local loudness available".takeIf { from.audioLevels != null || to.audioLevels != null },
-        )
-        return Selection(best, details.joinToString("; "))
+        ).joinToString("; ")
+    }
+
+    private class SearchStats {
+        private val counts = IntArray(PhraseResult.values().size)
+        private var firstRejected: String? = null
+
+        fun record(result: PhraseResult, launch: Long, end: Long, cue: Long, anchor: Long) {
+            counts[result.ordinal]++
+            if (result != PhraseResult.Compatible && firstRejected == null)
+                firstRejected = "first rejection: $result at $launch..${end}ms -> $cue..${anchor}ms"
+        }
+
+        override fun toString(): String {
+            fun total(result: PhraseResult) = counts[result.ordinal]
+            return "${total(PhraseResult.Compatible)} compatible, ${total(PhraseResult.Tempo)} outside the tempo limit, " +
+                "${total(PhraseResult.Grid)} grid, ${total(PhraseResult.Vocals)} vocals, " +
+                "${total(PhraseResult.SkippedAudio)} candidates would skip music" +
+                firstRejected?.let { " ($it)" }.orEmpty()
+        }
+    }
+
+    fun score(from: TrackStructure?, to: TrackStructure?, durationMs: Long, window: FadeWindow, beats: BeatMixPlan?,
+              blend: PhraseBlend? = null, tempoHint: Double = 0.0, timing: Double = 0.0, arrangement: Double = 0.0,
+              voices: VocalOverlap = VocalOverlap(from, to)): TransitionScore {
+        val first = to?.audioLevels?.firstSoundMs?.takeIf { it in 0..to.durationMs } ?: 0L
+        val last = from?.audioLevels?.lastSoundMs?.takeIf { it in 0..durationMs } ?: durationMs
+        val end = window.startMs + window.fadeMs
+        val rate = beats?.tempoRatio ?: 1.0
+        val anchor = window.cueMs + (window.fadeMs * rate).roundToLong()
+        val skipped = (last - end).coerceAtLeast(0) + (window.cueMs - first).coerceAtLeast(0)
+        val trimmedSilence = durationMs - maxOf(last, end) + minOf(window.cueMs, first)
+        val quiet = (end - maxOf(window.startMs, last)).coerceAtLeast(0) +
+            (minOf(anchor, first) - window.cueMs).coerceAtLeast(0) / rate
+        val levels = levelCost(from?.audioLevels, to?.audioLevels, window.startMs, end, window.cueMs, anchor, blend, window.releaseMs)
+        // Reward only audible, synchronized time. A longer overlap eventually stops helping.
+        val reward = if (beats == null) 0.0 else (window.fadeMs - quiet).coerceIn(0.0, 12_000.0) -
+            2 * (window.fadeMs - 18_000L).coerceAtLeast(0)
+        val vocalCost = voices.cost(window.startMs, end, window.cueMs, rate, blend, window.vocalOverlap)
+        return TransitionScore(skipped, trimmedSilence, quiet, levels, tempoChangeCost(rate, window.fadeMs) + tempoHint,
+            timing, vocalCost + if (window.vocalOverlap) 3_000 else 0, arrangement - reward)
     }
 
     /** Pick section boundaries for a fade at native speed, even when the grids cannot be mixed. */
@@ -215,13 +243,19 @@ internal object StructureMix {
         val incoming = to?.takeIf { MixTempo.sameDuration(it.durationMs, advertisedMs) }
         val incomingDuration = incoming?.durationMs ?: 0L
         val incomingParts = incoming?.let(::passages).orEmpty()
-        val firstVocal = incomingParts.firstOrNull { it.label in vocals }?.startMs?.takeIf {
+        val firstWord = incoming?.vocalTiming?.takeIf { it.complete }?.words?.firstOrNull()?.start
+        val firstVocal = (firstWord ?: incomingParts.firstOrNull { it.label in vocals }?.startMs)?.takeIf {
             it >= edges.cueMs + minFadeMs && it <= minOf(120_000L, incomingDuration / 2)
         }
         val introEnd = incomingParts.firstOrNull()?.takeIf { it.label in backing && it.startMs <= edges.cueMs + 1_000 }?.endMs
         val tail = edges.startMs + edges.fadeMs
         val firstExit = maxOf(earliestMs, durationMs - minOf(90_000L, durationMs / 3))
         val outgoingParts = outgoing?.let(::passages).orEmpty()
+        val voices = VocalOverlap(outgoing, incoming)
+        fun overlapsSections(start: Long, end: Long, cue: Long) = !voices.bothComplete &&
+            hasVocalOverlap(outgoingParts, incomingParts, start, end, cue, cue + end - start)
+        fun clipsWords(cue: Long, end: Long) = incoming?.vocalTiming?.skipsOpening(cue) == true ||
+            outgoing?.vocalTiming?.cutsEnding(end) == true
         val exits = outgoingParts.filter { it.endMs > firstExit && (it.label in backing || it.label in vocals) }
         val introLength = (firstVocal ?: introEnd)?.minus(edges.cueMs)
         val preferred = minOf(introLength ?: window.fadeMs, window.fadeMs)
@@ -229,6 +263,7 @@ internal object StructureMix {
         var bestCost = Double.POSITIVE_INFINITY
         for (exit in exits + TrackSection(firstExit, tail, null)) {
             val end = minOf(exit.endMs, tail)
+            if (cutsMusic(outgoingParts, end, tail, MAX_OUTRO_CUT_MS)) continue
             val room = minOf(preferred, end - maxOf(firstExit, exit.startMs))
             if (room < minFadeMs) continue
             val short = minOf(room, edges.fadeMs)
@@ -237,12 +272,15 @@ internal object StructureMix {
             } else listOf(short)
             for (overlap in spans.distinct()) {
                 val start = end - overlap
-                val cue = firstVocal?.minus(overlap) ?: edges.cueMs
-                if (cue > 75_000L || hasVocalOverlap(outgoingParts, incomingParts, start, end, cue, cue + overlap)) continue
+                val vocal = firstVocal?.takeUnless { cutsIntro(incomingParts, edges.cueMs, it - overlap) ||
+                    incoming?.vocalTiming?.skipsOpening(it - overlap) == true }
+                val cue = vocal?.minus(overlap) ?: edges.cueMs
+                if (clipsWords(cue, end) || overlapsSections(start, end, cue)) continue
                 // At native speeds, extend the overlap only when one deck is quiet enough to stay in the background.
                 if (overlap > short && !locallyQuiet(outgoing?.audioLevels, start, end) &&
                     !locallyQuiet(incoming?.audioLevels, cue, cue + overlap)) continue
-                val cost = (tail - end) + (cue - edges.cueMs) + 2 * (room - overlap) +
+                val voicesCost = voices.cost(start, end, cue, 1.0)
+                val cost = (tail - end) + (cue - edges.cueMs) + 2 * (room - overlap) + voicesCost +
                     levelCost(outgoing?.audioLevels, incoming?.audioLevels, start, end, cue, cue + overlap) +
                     when (exit.label) {
                         null -> 4_000
@@ -252,10 +290,25 @@ internal object StructureMix {
                 if (cost >= bestCost) continue
                 bestCost = cost
                 best = edges.copy(startMs = start, fadeMs = overlap, cueMs = cue,
-                    cueRecordingDurationMs = incoming?.durationMs?.takeIf { cue > 0 }, incomingVocalMs = firstVocal)
+                    cueRecordingDurationMs = incoming?.durationMs?.takeIf { cue > 0 }, incomingVocalMs = vocal,
+                    vocalOverlap = voicesCost > NARROW_VOCAL_COST)
             }
         }
-        val selected = best ?: edges
+        // If neither a section boundary nor the audible edge avoids two singers,
+        // the player can still narrow the exchange around the middle of the fade.
+        val selected = best ?: edges.copy(vocalOverlap = overlapsSections(edges.startMs, tail, edges.cueMs) ||
+            voices.cost(edges.startMs, tail, edges.cueMs, 1.0) > NARROW_VOCAL_COST)
+        if (outgoing != null && incoming != null && selected.incomingVocalMs == null) {
+            val adjusted = decayFade(selected, outgoing, incoming, earliestMs, window.fadeMs)
+            if (adjusted != null) {
+                val stop = adjusted.startMs + adjusted.fadeMs
+                val cue = adjusted.cueMs
+                val conflict = overlapsSections(adjusted.startMs, stop, cue) ||
+                    voices.cost(adjusted.startMs, stop, cue, 1.0) > NARROW_VOCAL_COST
+                if (!cutsMusic(outgoingParts, stop, tail, MAX_OUTRO_CUT_MS) && !clipsWords(cue, stop) &&
+                    (!conflict || selected.vocalOverlap)) return adjusted
+            }
+        }
         if (selected.fadeMs > edges.fadeMs || outgoing == null || incoming == null) return selected
         val end = selected.startMs + selected.fadeMs
         val outAttacks = localRhythm(outgoing, selected.startMs - 120, end)
@@ -281,25 +334,30 @@ internal object StructureMix {
                 val alignedCue = if (selected.incomingVocalMs == null) (hit - baseCue - cross).coerceIn(0L, 160L) else 0L
                 for (move in listOf(0L, alignedCue).distinct()) {
                     val cue = baseCue + move
-                    if (cue + span > incomingDuration ||
+                    if (cue + span > incomingDuration || cutsIntro(incomingParts, edges.cueMs, cue) ||
                         (move > 0 && clipsVocal(incomingParts, baseCue, cue)) ||
-                        hasVocalOverlap(outgoingParts, incomingParts, start, stop, cue, cue + span)) continue
+                        clipsWords(cue, stop) || overlapsSections(start, stop, cue)) continue
                     // Require corroborating loudness evidence before treating the lack of measured attacks as a quiet deck.
                     val outHits = outAttacks.any { it.measured && it.timeMs in start..stop }
                     val inHits = inAttacks.any { it.measured && it.timeMs in cue..(cue + span) }
                     val oneRhythm = (outHits && !inHits && locallyQuiet(incoming.audioLevels, cue, cue + span)) ||
                         (inHits && !outHits && locallyQuiet(outgoing.audioLevels, start, stop))
                     val phaseCost = if (oneRhythm) -200L else abs(hit - cue - cross)
-                    val cost = phaseCost + (span - short) / 2.0 + move / 4.0 + moveEnd / 4.0
+                    val voicesCost = voices.cost(start, stop, cue, 1.0)
+                    val cost = phaseCost + (span - short) / 2.0 + move / 4.0 + moveEnd / 4.0 + voicesCost
                     if (cost >= bestRhythmCost) continue
                     bestRhythmCost = cost
                     bestRhythm = selected.copy(startMs = start, fadeMs = span, cueMs = cue,
+                        vocalOverlap = voicesCost > NARROW_VOCAL_COST,
                         cueRecordingDurationMs = incomingDuration.takeIf { cue > 0 })
                 }
             }
         }
         return bestRhythm
     }
+
+    // About 100 ms of simultaneous words at equal power. A single line hint cannot trigger this.
+    private const val NARROW_VOCAL_COST = 1_200.0
 
     private fun clipsVocal(sections: List<TrackSection>, start: Long, end: Long): Boolean =
         sections.any { it.label in vocals && it.startMs < end && it.endMs > start }
@@ -329,48 +387,35 @@ internal object StructureMix {
         }
     }
 
-    private fun TrackAudioLevels.at(ms: Long): Double? {
-        val samples = momentaryLufs?.takeIf { it.isNotEmpty() } ?: return null
-        if (stepMs <= 0) return null
-        val index = ((ms - startMs).toDouble() / stepMs).roundToInt().coerceIn(samples.indices)
-        return samples[index].takeIf { it.isFinite() }
-    }
-
-    /** Penalize bars where the outgoing rhythm has faded or the incoming part is still too quiet to layer. */
-    private fun layerCost(outgoing: TrackBarLevels?, incoming: TrackBarLevels?, bars: List<Long>,
-                          exit: Int, entry: Int, count: Int, handoff: Long): Double {
-        val outLow = outgoing?.lowDb ?: return 0.0
-        val inLow = incoming?.lowDb ?: return 0.0
-        val inMid = incoming.midDb ?: return 0.0
-        // A band within 9 dB of its own active level is usable. Charge up to a bar for a missing layer.
-        fun deficit(db: Int?) = if (db == null) 0.0 else ((-9.0 - db) / 15).coerceIn(0.0, 1.0)
-        var cost = 0.0
-        for (i in 0 until count) {
-            val start = bars[exit + i]
-            val span = bars[exit + i + 1] - start
-            val before = (handoff - start).coerceIn(0L, span)
-            cost += before * maxOf(deficit(outLow[exit + i]), deficit(inMid[entry + i]))
-            cost += (span - before) * deficit(inLow[entry + i])
-        }
-        return cost
-    }
-
     private fun levelCost(from: TrackAudioLevels?, to: TrackAudioLevels?, launch: Long, end: Long, cue: Long, anchor: Long,
-                          blend: PhraseBlend? = null): Double {
+                          blend: PhraseBlend? = null, releaseMs: Long? = null): Double {
         val before = from?.at(launch - 500) ?: return 0.0
         val after = to?.at(anchor + 500) ?: return 0.0
+        // Keep the eighths and subdivide long fades down to the cached loudness resolution.
+        val intervals = maxOf((end - launch - 1) / from.stepMs, (anchor - cue - 1) / to.stepMs)
+        val steps = 8 * (1 + intervals / 8).coerceIn(1, 16).toInt()
         var worst = 0.0
-        for (step in 1..7) {
-            val out = from.at(launch + (end - launch) * step / 8) ?: continue
-            val incoming = to.at(cue + (anchor - cue) * step / 8) ?: continue
-            val progress = step / 8f
-            val (inGain, outGain) = mixGains(blend?.position(progress) ?: progress)
+        var jump = 0.0
+        var previous = 0.0
+        for (step in 1 until steps) {
+            val out = from.at(launch + (end - launch) * step / steps) ?: continue
+            val incoming = to.at(cue + (anchor - cue) * step / steps) ?: continue
+            val progress = step.toFloat() / steps
+            val (inGain, outGain) = when {
+                blend != null -> mixGains(blend.position(progress))
+                releaseMs != null -> equalPowerGains(MixTempo.glideRate(0f, 1f, progress * (end - launch) / releaseMs))
+                else -> equalPowerGains(progress)
+            }
             // Compare each deck with the nearby solo audio so ReplayGain does not need to be known here.
             val outPower = 10.0.pow((out - before).coerceIn(-24.0, 24.0) / 10) * outGain * outGain
             val inPower = 10.0.pow((incoming - after).coerceIn(-24.0, 24.0) / 10) * inGain * inGain
-            worst = maxOf(worst, abs(10 * log10(outPower + inPower)))
+            val level = 10 * log10(outPower + inPower)
+            worst = maxOf(worst, abs(level))
+            jump = maxOf(jump, abs(level - previous))
+            previous = level
         }
-        return (worst - 2.0).coerceIn(0.0, 8.0) * 800
+        jump = maxOf(jump, abs(previous))
+        return (worst - 2.0).coerceIn(0.0, 8.0) * 800 + (jump - 3.0).coerceIn(0.0, 6.0) * 200
     }
 
     // AudioMuse can fold a track's tempo by an octave. A local tempo change is also plausible,
@@ -463,7 +508,7 @@ internal object StructureMix {
                 val cue = bars[first]
                 if (end - cue !in minSpanMs(count)..48_000L) continue
                 val (boundary, section) = boundaries.lastOrNull { (index, _) -> index <= handoff } ?: continue
-                if ((handoff - boundary) % 4 != 0 || end > section.endMs + 900) continue
+                if ((handoff - boundary) % minOf(count, 4) != 0 || end > section.endMs + 900) continue
                 val start = boundaries.lastOrNull { (index, _) -> index <= first }?.second ?: continue
                 if (cue > start.endMs + 900) continue
                 val vocal = section.takeIf { handoff == boundary && it.label in vocals }
@@ -477,6 +522,7 @@ internal object StructureMix {
                             audibleEndMs: Long, durationMs: Long): List<Phrase> {
         val boundaries = (sections.map { it.endMs } + audibleEndMs).distinct()
         return boundaries.mapNotNull { target ->
+            if (sections.none { target in it.startMs..(it.endMs + SECTION_TOLERANCE_MS) }) return@mapNotNull null
             val handoff = nearest(bars, target, 900) ?: return@mapNotNull null
             val first = handoff - count
             if (first < 0 || bars[first] < earliestMs || bars[handoff] !in (bars[first] + 1)..durationMs) return@mapNotNull null
@@ -519,79 +565,9 @@ internal object StructureMix {
 
     private fun adjacent(a: TrackSection, b: TrackSection) = abs(a.endMs - b.startMs) <= 1_000
 
-    private fun minSpanMs(bars: Int): Long = if (bars == 2) 1_920L else 4_000L
-
-    private fun completeTwoBars(beats: List<Long>, downbeats: List<Long>, first: Int): Boolean {
-        val start = nearest(beats, downbeats[first], 45) ?: return false
-        val middle = nearest(beats, downbeats[first + 1], 45) ?: return false
-        val end = nearest(beats, downbeats[first + 2], 45) ?: return false
-        return middle - start == 4 && end - middle == 4
-    }
-
-    private data class BassHandoff(val outgoingMs: Long?, val incomingMs: Long?)
-
-    private fun bassHandoff(strong: List<Long>, incoming: List<Long>, entry: Phrase, outgoing: List<Long>, exit: Phrase,
-                            count: Int, beatPeriodMs: Double, allowTerminal: Boolean,
-                            outLevels: TrackBarLevels?, inLevels: TrackBarLevels?): BassHandoff {
-        val start = outgoing[exit.first]
-        val end = outgoing[exit.first + count]
-        // The one-beat bass ramp needs room on both sides and should avoid a nearly silent deck.
-        val guardMs = maxOf(beatPeriodMs, (end - start) / 5.0)
-        val hits = (0..count).filter { k -> nearest(strong, incoming[entry.first + k], 45) != null }
-        val selected = hits.filter { k ->
-            val at = outgoing[exit.first + k]
-            at - start >= guardMs && end - at >= guardMs
-        }.minByOrNull {
-            val at = outgoing[exit.first + it]
-            layerCost(outLevels, inLevels, outgoing, exit.first, entry.first, count, at) +
-                0.25 * abs(at - start - (end - start) / 2.0)
-        }
-            ?: count.takeIf { allowTerminal && it in hits }
-        return BassHandoff(selected?.let { outgoing[exit.first + it] },
-            (selected ?: hits.firstOrNull())?.let { incoming[entry.first + it] })
-    }
-
-    private fun nearest(times: List<Long>, time: Long, tolerance: Long): Int? {
-        val hit = times.binarySearch(time)
-        if (hit >= 0) return hit
-        val after = -hit - 1
-        return listOf(after - 1, after).filter { it in times.indices }.minByOrNull { abs(times[it] - time) }
-            ?.takeIf { abs(times[it] - time) <= tolerance }
-    }
-
-    private fun beatAlignment(outgoing: List<Long>, incoming: List<Long>, launch: Long, end: Long, cue: Long, anchor: Long, rate: Double): Alignment? {
-        val i = nearest(incoming, cue, 85) ?: return null
-        val j = nearest(outgoing, launch, 85) ?: return null
-        val count = (nearest(incoming, anchor, 85) ?: return null) - i
-        if (count < 8 || (nearest(outgoing, end, 85) ?: return null) - j != count) return null
-        var worst = 0.0
-        for (k in 0..count) {
-            val a = incoming[i + k]
-            val b = outgoing[j + k]
-            if (k > 0 && (a - incoming[i + k - 1] !in 240L..850L || b - outgoing[j + k - 1] !in 240L..850L)) return null
-            val error = abs((a - cue) / rate - (b - launch))
-            if (error > 65) return null
-            worst = maxOf(worst, error)
-        }
-        return Alignment(count, worst, j, i)
-    }
-
-    private fun phaseAdvance(from: TrackStructure, to: TrackStructure, alignment: Alignment, end: Long, anchor: Long, rate: Double): Long {
-        val outOffsets = from.beatOffsetsMs ?: return 0
-        val inOffsets = to.beatOffsetsMs ?: return 0
-        val outBeats = from.beatsMs.orEmpty()
-        val inBeats = to.beatsMs.orEmpty()
-        val differences = (0 until alignment.beats).mapNotNull { k ->
-            val j = alignment.outgoingIndex + k
-            val i = alignment.incomingIndex + k
-            val out = outOffsets.getOrNull(j)?.takeIf { it in -65L..85L } ?: return@mapNotNull null
-            val incoming = inOffsets.getOrNull(i)?.takeIf { it in -65L..85L } ?: return@mapNotNull null
-            (inBeats[i] + incoming - anchor) - (outBeats[j] + out - end) * rate
-        }.sorted()
-        if (differences.size < maxOf(4, (alignment.beats + 1) / 2)) return 0
-        val middle = differences.size / 2
-        val median = (differences[middle] + differences[(differences.size - 1) / 2]) / 2
-        val deviation = differences.map { abs(it - median) }.sorted()[middle]
-        return if (deviation <= 15 && abs(median) <= 60 && anchor + median < to.durationMs) median.roundToLong() else 0L
+    private fun minSpanMs(bars: Int): Long = when (bars) {
+        1 -> AutoMixPlanner.MIN_FADE_MS
+        2 -> 1_920L
+        else -> 4_000L
     }
 }

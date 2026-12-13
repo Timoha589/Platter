@@ -26,7 +26,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.platter.desktop.AppController
+import com.platter.desktop.ui.currentTrackId
 import com.platter.desktop.Screen
 import com.platter.desktop.api.Song
 import com.platter.desktop.api.SubsonicClient
@@ -67,8 +67,6 @@ import com.platter.desktop.ui.TrackSectionSkeleton
 import com.platter.desktop.ui.rememberLoader
 import com.platter.desktop.wave.WaveLyrics
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 /** How many songs sit beside the top result before "Show all". */
 private const val SONGS_AT_FIRST = 4
@@ -114,8 +112,7 @@ private fun SearchResults(app: AppController, client: SubsonicClient, query: Str
     val visible = if (partial != null && loader?.state !is Load.Ready) {
         Loader(Load.Ready(partial), loader?.retry ?: {})
     } else checkNotNull(loader)
-    val currentTrack = remember(app.player) { app.player.state.map { it.current?.id }.distinctUntilChanged() }
-    val currentId by currentTrack.collectAsState(app.player.state.value.current?.id)
+    val currentId by app.player.currentTrackId()
 
     val lyrics: Load<WaveLyrics?> = if (fetch && !singleCharacter && app.waveAvailable) {
         rememberLoader(query) { app.searchLyrics(query) }.state

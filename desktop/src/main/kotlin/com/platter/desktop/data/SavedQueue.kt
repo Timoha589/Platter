@@ -42,7 +42,11 @@ class SavedQueue(private val file: Path) {
             clear()
             return
         }
-        val at = IdentityHashMap<Song, Int>().apply { queue.songs.forEachIndexed { i, s -> put(s, i) } }
+        val original = queue.original?.let { order ->
+            val at = IdentityHashMap<Song, Int>(queue.songs.size)
+            queue.songs.forEachIndexed { i, song -> at[song] = i }
+            order.mapNotNull { at[it] }
+        }
         val snapshot = Snapshot(
             owner = owner,
             songs = queue.songs.map { Entry(it, it.kind, it.streamUrl) },
@@ -50,7 +54,7 @@ class SavedQueue(private val file: Path) {
             positionMs = positionMs.coerceAtLeast(0),
             repeat = queue.repeat.name,
             shuffle = queue.shuffle,
-            original = queue.original?.mapNotNull { at[it] },
+            original = original,
             wave = wave,
         )
         Files.createDirectories(file.parent)

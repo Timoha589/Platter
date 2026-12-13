@@ -103,7 +103,6 @@ public class ArtistHorizontalAdapter extends RecyclerView.Adapter<ArtistHorizont
     public void setItems(List<ArtistID3> artists) {
         this.artistsFull = artists != null ? artists : Collections.emptyList();
         filtering.filter(currentFilter);
-        notifyDataSetChanged();
     }
 
     @Override

@@ -35,13 +35,18 @@ class LyricsCueText(context: Context, attrs: AttributeSet?) : TextView(context, 
     private var measuredLayout: Layout? = null
     private var glyphMask: Bitmap? = null
     private var glowMasks = emptyMap<GlyphBand, GlyphGlow>()
-    private val maskPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-    private val glowPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { color = Color.WHITE }
     private var words = emptyList<SungWord>()
-    private val timedInk = Path()
-    private val upcoming = CueSweep.UPCOMING_GRAY
-    private val fade = LinearGradient(0f, 0f, 1f, 0f, Color.WHITE, upcoming, Shader.TileMode.CLAMP)
-    private val fadeMatrix = Matrix()
+
+    // Only the active line needs native drawing objects. Plain lyrics never need them.
+    private class SweepInk {
+        val maskPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        val glowPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { color = Color.WHITE }
+        val timedInk = Path()
+        val fade = LinearGradient(0f, 0f, 1f, 0f, Color.WHITE, CueSweep.UPCOMING_GRAY, Shader.TileMode.CLAMP)
+        val fadeMatrix = Matrix()
+    }
+
+    private var activeInk: SweepInk? = null
 
     fun setKaraoke(lyric: KaraokeText) {
         text = lyric.value
@@ -85,6 +90,8 @@ class LyricsCueText(context: Context, attrs: AttributeSet?) : TextView(context, 
         if (!hasUnfilledCues) {
             glyphMask = null
             glowMasks = emptyMap()
+            words = emptyList()
+            activeInk = null
             measuredLayout = null
         }
         return next
@@ -97,8 +104,9 @@ class LyricsCueText(context: Context, attrs: AttributeSet?) : TextView(context, 
             super.onDraw(canvas)
             return
         }
+        val sweepInk = activeInk ?: SweepInk().also { activeInk = it }
         if (measuredLayout !== textLayout) {
-            measureWords(karaoke, textLayout)
+            measureWords(karaoke, textLayout, sweepInk.timedInk)
             val glyphs = rasterize(textLayout)
             glyphMask = glyphs
             val glowBands = words.flatMap { it.syllables }.filter { it.canGlow }.flatMap { it.bands }.distinct()
@@ -118,10 +126,10 @@ class LyricsCueText(context: Context, attrs: AttributeSet?) : TextView(context, 
             for (sweep in word.syllables) {
                 val alpha = (255 * CueSweep.GLOW_ALPHA * sweep.emphasis(fills[sweep.index])).roundToInt()
                 if (alpha == 0) continue
-                glowPaint.alpha = alpha
+                sweepInk.glowPaint.alpha = alpha
                 for (band in sweep.bands) {
                     val glow = glowMasks.getValue(band)
-                    canvas.drawBitmap(glow.mask, glow.left, glow.top, glowPaint)
+                    canvas.drawBitmap(glow.mask, glow.left, glow.top, sweepInk.glowPaint)
                 }
             }
             canvas.restoreToCount(saved)
@@ -130,14 +138,14 @@ class LyricsCueText(context: Context, attrs: AttributeSet?) : TextView(context, 
         ink.color = currentTextColor
         val plain = canvas.save()
         @Suppress("DEPRECATION")
-        canvas.clipPath(timedInk, Region.Op.DIFFERENCE)
+        canvas.clipPath(sweepInk.timedInk, Region.Op.DIFFERENCE)
         textLayout.draw(canvas)
         canvas.restoreToCount(plain)
 
         for (word in words) {
             val saved = canvas.save()
             canvas.translate(0f, -word.lift(textSize) { fills[it.index] })
-            for (sweep in word.syllables) drawSweep(canvas, glyphs, sweep, fills[sweep.index])
+            for (sweep in word.syllables) sweepInk.drawSweep(canvas, glyphs, sweep, fills[sweep.index])
             canvas.restoreToCount(saved)
         }
         canvas.restoreToCount(origin)
@@ -172,12 +180,12 @@ class LyricsCueText(context: Context, attrs: AttributeSet?) : TextView(context, 
         return GlyphGlow(mask, left + offset[0], top + offset[1])
     }
 
-    private fun drawSweep(canvas: Canvas, glyphs: Bitmap, sweep: CueSweep, fill: Float) {
+    private fun SweepInk.drawSweep(canvas: Canvas, glyphs: Bitmap, sweep: CueSweep, fill: Float) {
         sweep.forEachBand(fill, textSize) { band, bright, dim ->
             val clip = canvas.save()
             canvas.clipRect(band.left, band.top, band.right, band.bottom)
             maskPaint.shader = null
-            maskPaint.color = if (fill == 0f) upcoming else currentTextColor
+            maskPaint.color = if (fill == 0f) CueSweep.UPCOMING_GRAY else currentTextColor
             if (fill > 0f && fill < 1f) {
                 fadeMatrix.setScale(dim - bright, 1f)
                 fadeMatrix.postTranslate(bright, 0f)
@@ -189,7 +197,7 @@ class LyricsCueText(context: Context, attrs: AttributeSet?) : TextView(context, 
         }
     }
 
-    private fun measureWords(lyric: KaraokeText, layout: Layout) {
+    private fun measureWords(lyric: KaraokeText, layout: Layout, timedInk: Path) {
         timedInk.rewind()
         val selection = Path()
         val band = Path()

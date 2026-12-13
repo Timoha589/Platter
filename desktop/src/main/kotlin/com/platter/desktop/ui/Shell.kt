@@ -4,6 +4,7 @@ import com.platter.desktop.i18n.t
 import com.platter.desktop.i18n.tn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.AnimatedVisibility
@@ -89,6 +90,7 @@ import androidx.compose.ui.unit.Dp
 import com.platter.desktop.PANEL_HEIGHT_DEFAULT
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -149,7 +151,13 @@ fun Shell(app: AppController) = CompositionLocalProvider(LocalFocusedEditor prov
     // A window taller than it is wide is held upright: the lyrics and the queue go under the page instead of beside it.
     val portrait = maxHeight > maxWidth
     val windowHeight = maxHeight
-    Column(Modifier.fillMaxSize()) {
+    val playerVisibility = remember { MutableTransitionState(false) }
+    playerVisibility.targetState = app.fullPlayer
+    // Keep both surfaces during the slide. Once the player is opaque, skip even the
+    // static artwork underneath it without discarding the page or its scroll position.
+    val covered = playerVisibility.isIdle && playerVisibility.currentState && playerVisibility.targetState
+    CompositionLocalProvider(LocalPlaybackVisible provides (LocalPlaybackVisible.current && !covered)) {
+    Column(Modifier.fillMaxSize().drawWithContent { if (!covered) drawContent() }) {
         TopBar(app)
         Row(Modifier.weight(1f).padding(horizontal = 8.dp)) {
             Sidebar(app)
@@ -192,9 +200,10 @@ fun Shell(app: AppController) = CompositionLocalProvider(LocalFocusedEditor prov
         }
         PlayerBar(app)
     }
+    }
     // Over the whole window but under what pops up: it rises from the bar whose cover opened it, and goes back down into it.
     AnimatedVisibility(
-        visible = app.fullPlayer,
+        visibleState = playerVisibility,
         enter = slideInVertically(tween(FULL_PLAYER_MS, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(FULL_PLAYER_MS / 2)),
         exit = slideOutVertically(tween(FULL_PLAYER_MS, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(FULL_PLAYER_MS / 2, delayMillis = FULL_PLAYER_MS / 2)),
     ) { FullPlayer(app) }

@@ -103,25 +103,15 @@ public class SkeletonView extends LinearLayout {
     }
 
     @Override
-    protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-        updatePulse();
-    }
-
-    @Override
     protected void onDetachedFromWindow() {
         stopPulse();
         super.onDetachedFromWindow();
     }
 
     @Override
-    protected void onVisibilityChanged(View changedView, int visibility) {
-        super.onVisibilityChanged(changedView, visibility);
-        updatePulse();
-    }
-
-    private void updatePulse() {
-        if (isAttachedToWindow() && getVisibility() == VISIBLE) {
+    public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        if (isVisible) {
             startPulse();
         } else {
             stopPulse();

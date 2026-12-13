@@ -249,8 +249,7 @@ class SubsonicClient(val credentials: Credentials, http: OkHttpClient = defaultH
     suspend fun lyrics(song: Song): SongLyrics {
         val id = song.id ?: return SongLyrics(null, null)
         val layer = try {
-            val enhanced = extensionVersions()["songLyrics"].orEmpty().any { it >= 2 }
-            LyricsPicker.pick(call { it.getLyricsBySongId(params, id, true.takeIf { enhanced }) }.lyricsList)
+            structuredLyrics(id)
         } catch (e: SubsonicException) {
             null // an older server: it has no such endpoint
         }
@@ -262,6 +261,14 @@ class SubsonicClient(val credentials: Credentials, http: OkHttpClient = defaultH
             null
         }
         return SongLyrics(null, plain)
+    }
+
+    /** AutoMix never falls back to a title search, which can return a different recording. */
+    internal suspend fun structuredLyrics(id: String, requireExtension: Boolean = false): StructuredLyrics? {
+        val versions = extensionVersions()["songLyrics"]
+        if (requireExtension && versions == null) return null
+        val enhanced = versions.orEmpty().any { it >= 2 }
+        return LyricsPicker.pick(call { it.getLyricsBySongId(params, id, true.takeIf { enhanced }) }.lyricsList)
     }
 
     // --- the saved play queue -------------------------------------------------------

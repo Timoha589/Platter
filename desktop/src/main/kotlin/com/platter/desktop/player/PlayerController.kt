@@ -498,6 +498,8 @@ class PlayerController(
         val leaving = outgoing
         when {
             p.status().isPlaying -> {
+                mixLaunch?.cancel(false)
+                mixLaunch = null
                 if (mixPrerollStarted) dropPrewarm()
                 p.controls().pause()
                 if (leaving?.status()?.isPlaying == true) leaving.controls().pause()
@@ -732,12 +734,12 @@ class PlayerController(
                 previous != null && previous.from === from && previous.to === plan.to && previous.durationMs == s.durationMs
             if (plannedFor != inputs && !cueIsReady) {
                 plannedFor = inputs
-                plannedCrossfade = null
                 val selection = AutoMixPlanner.beatMix(
                     from.mixMetadata(), plan.to.mixMetadata(), s.durationMs, plan.window(),
                     inputs.fromStructure, inputs.toStructure, positionMs + AutoMixPlanner.PLAN_LEAD_MS,
                 )
                 plannedMix = selection.mix
+                plannedCrossfade = selection.window?.takeIf { selection.mix == null }?.let { plan.withWindow(it) }
                 mixDecision = selection.detail
             }
             plannedMix
@@ -752,7 +754,7 @@ class PlayerController(
                 )
                 plan.withWindow(window).also { plannedCrossfade = it }
             }
-            shaped.takeIf { AutoMixPlanner.canStartFallback(it.window(), positionMs) } ?: base
+            shaped.takeIf { canStartCrossfade(it, positionMs) } ?: base
         } else base
         val previousFade = preparedFade
         val fade = if (autoMixOn && mix == null && preparedMix == null && spareFor === plan.to && previousFade != null &&
@@ -768,7 +770,7 @@ class PlayerController(
                     TimelineOverlap(launch..(launch + fadeMs), FadeMode.AutoMix)
                 } else null
             }
-            AutoMixPlanner.canStartFallback(fade.window(), positionMs) ->
+            canStartCrossfade(fade, positionMs) ->
                 TimelineOverlap(launch..(launch + fade.fadeMs), FadeMode.AutoMixFallback)
             else -> null
         }
@@ -789,14 +791,20 @@ class PlayerController(
             return
         }
         if (spareFailed) return
-        if (spareReady) startCrossfade(base, fade, positionMs)
+        if (spareReady) startCrossfade(base, fade, positionMs, sampledAt)
         else if (positionMs >= s.durationMs - minimumOverlapMs(fade)) dropPrewarm()
     }
 
-    private fun minimumOverlapMs(fade: CrossfadePlan): Long =
-        if (autoMixOn) Crossfade.MIN_FADE_MS else AutoMixPlanner.minimumPlayableCrossfadeMs(fade.fadeMs)
+    private fun canStartCrossfade(fade: CrossfadePlan, positionMs: Long) =
+        AutoMixPlanner.remainingFadeMs(fade.window(), positionMs) >= minimumOverlapMs(fade)
 
-    private fun startCrossfade(base: CrossfadePlan, fade: CrossfadePlan, positionMs: Long) {
+    // A prepared 1.2 s fade can have less than a second left on VLC's next clock tick.
+    // Give it the same startup margin as an ordinary crossfade, without relaxing beat cues.
+    private fun minimumOverlapMs(fade: CrossfadePlan): Long =
+        if (autoMixOn && (preparedMix != null || !spareReady || preparedFade != fade)) Crossfade.MIN_FADE_MS
+        else AutoMixPlanner.minimumPlayableCrossfadeMs(fade.fadeMs)
+
+    private fun startCrossfade(base: CrossfadePlan, fade: CrossfadePlan, positionMs: Long, sampledAt: Long) {
         val incoming = spare ?: return
         val status = incoming.status()
         var cue = 0L
@@ -826,7 +834,24 @@ class PlayerController(
                 }
             }
         }
-        if (positionMs >= fade.startMs) beginFade(fade, positionMs, cue)
+        if (!autoMixOn) {
+            if (positionMs >= fade.startMs) beginFade(fade, positionMs, cue)
+            return
+        }
+        // Launch a confirmed native-speed cue between VLC clock updates, just as for beat mixes.
+        val delay = fade.startMs - positionMs - elapsedMs(sampledAt)
+        if (delay > MIX_CLOCK_MAX_AGE_MS) return
+        mixLaunch?.cancel(false)
+        val generation = started
+        mixLaunch = worker.schedule({
+            mixLaunch = null
+            if (started != generation || spare !== incoming || preparedFade != fade || spareFailed ||
+                player?.status()?.isPlaying != true || !autoMixOn) return@schedule
+            val s = state.value
+            val current = Crossfade.plan(s.queue, s.durationMs, crossfadeMs) ?: return@schedule
+            if (current.to !== fade.to || current.toIndex != fade.toIndex) return@schedule
+            beginFade(fade, maxOf(fade.startMs, positionMs + elapsedMs(sampledAt)), cue)
+        }, delay.coerceAtLeast(0), TimeUnit.MILLISECONDS)
     }
 
     private fun useFullCrossfade(plan: CrossfadePlan, reason: String) {
@@ -980,7 +1005,7 @@ class PlayerController(
 
     private fun fallbackToCrossfade(reason: String) {
         plannedMix = null
-        mixDecision = reason
+        mixDecision = "$mixDecision; $reason"
         _state.update { it.copy(upcomingOverlap = null) }
         dropPrewarm()
     }
@@ -1126,11 +1151,12 @@ class PlayerController(
         fadeLengthMs = fadeMs
         fadeElapsedNanos = 0
         lastTickNanos = System.nanoTime()
-        val envelope = FadeEnvelope(fadeMs, autoMixOn, mix, positionMs, forceBassMidpoint)
+        val envelope = FadeEnvelope(fadeMs, autoMixOn, mix, positionMs, forceBassMidpoint, plan.vocalOverlap, plan.releaseMs)
         if (mix != null) {
             val bars = mix.bars?.let { ", $it bars" }.orEmpty()
             val bass = envelope.bassWidthMs?.let {
                 val center = if (envelope.terminalBass) "final downbeat"
+                    else if (envelope.lateVocalExit) "vocal exit"
                     else envelope.bassCenterMs?.let { "downbeat +${it.roundToLong()}ms" } ?: "midpoint"
                 ", bass handoff at $center over ${it.roundToLong()}ms"
             }.orEmpty()

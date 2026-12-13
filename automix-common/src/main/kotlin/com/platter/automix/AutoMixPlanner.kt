@@ -53,24 +53,54 @@ internal object AutoMixPlanner {
         toAnalysis: TrackStructure?,
         earliestMs: Long,
     ): StructureMix.Selection {
-        val structural = if (fromAnalysis != null && toAnalysis != null) {
-            StructureMix.plan(fromAnalysis, toAnalysis, durationMs, to.duration?.times(1_000L), earliestMs)
-        } else null
-        if (structural?.mix?.let { it.fadeDurationMs(it.launchMs(), durationMs, standard.fadeMs) >= MIN_FADE_MS } == true) return structural
-        val detail = structural?.detail ?: "server analysis unavailable for one or both tracks"
-        val local = LocalBeatGrid.plan(from, to, durationMs, standard) ?: return StructureMix.Selection(null, detail)
-        val launch = local.launchMs()
-        if (launch < earliestMs) return StructureMix.Selection(null, "$detail; local beat cue already passed")
-        val span = local.fadeDurationMs(launch, durationMs, standard.fadeMs)
-        if (span < MIN_FADE_MS) return StructureMix.Selection(null, "$detail; local beat overlap is too short")
-        val outgoing = fromAnalysis?.takeIf { MixTempo.sameDuration(it.durationMs, durationMs) }?.sections.orEmpty()
-        val incoming = toAnalysis?.takeIf { MixTempo.sameDuration(it.durationMs, local.incomingDurationMs) }?.sections.orEmpty()
-        val cue = local.incomingStartMs
-        val end = cue + (span * local.tempoRatio).roundToLong()
-        if (StructureMix.hasVocalOverlap(outgoing, incoming, launch, launch + span, cue, end)) {
-            return StructureMix.Selection(null, "$detail; local beat grid overlaps vocals")
+        val advertised = to.duration?.times(1_000L)
+        val options = TransitionRanking()
+        val search = if (fromAnalysis != null && toAnalysis != null) {
+            StructureMix.search(fromAnalysis, toAnalysis, durationMs, advertised, earliestMs, options)
+        } else "server analysis unavailable for one or both tracks"
+        val outgoing = fromAnalysis?.takeIf { MixTempo.sameDuration(it.durationMs, durationMs) }
+        val incoming = toAnalysis?.takeIf { advertised != null && MixTempo.sameDuration(it.durationMs, advertised) }
+        val native = shapedFade(outgoing, incoming, durationMs, advertised, standard, earliestMs)
+        if (canStartFallback(native, earliestMs - PLAN_LEAD_MS)) {
+            options.add(null, native, StructureMix.score(outgoing, incoming, durationMs, native, null))
         }
-        return StructureMix.Selection(local, "$detail; using the local beat grid")
+        val parts = incoming?.sections.orEmpty()
+        val voices = VocalOverlap(outgoing, incoming)
+        var rejection: String? = null
+        for (candidate in LocalBeatGrid.candidates(from, to, durationMs, standard)) {
+            val local = candidate.mix
+            val launch = local.launchMs()
+            val span = local.fadeDurationMs(launch, durationMs, standard.fadeMs)
+            val cue = local.incomingStartMs
+            val end = cue + (span * local.tempoRatio).roundToLong()
+            val reason = when {
+                launch < earliestMs -> "local beat cue already passed"
+                span < MIN_FADE_MS -> "local beat overlap is too short"
+                StructureMix.cutsIntro(parts, 0, cue) -> "local beat grid skips the opening vocal"
+                incoming?.vocalTiming?.skipsOpening(cue) == true || outgoing?.vocalTiming?.cutsEnding(launch + span) == true ->
+                    "local beat grid cuts timed lyrics"
+                !voices.bothComplete && StructureMix.hasVocalOverlap(outgoing?.sections.orEmpty(), parts, launch, launch + span, cue, end) ->
+                    "local beat grid overlaps vocals"
+                else -> null
+            }
+            if (reason != null) {
+                rejection = reason
+                continue
+            }
+            val window = FadeWindow(launch, span, cue, local.incomingDurationMs)
+            val plan = local.copy(timedVocalExit = outgoing?.vocalTiming?.sings(launch, launch + span) == true)
+            val blend = plan.outgoingBeatPeriodMs?.let {
+                PhraseBlend(span, it, null, false, plan.outgoingVocal, localGrid = true)
+            }
+            val score = StructureMix.score(outgoing, incoming, durationMs, window, plan, blend,
+                timing = candidate.errorMs * 30, voices = voices)
+            options.add(plan, window, score, "using the local beat grid, worst error ${candidate.errorMs.roundToLong()}ms")
+        }
+        val selection = options.select(if (rejection == null) search else "$search; rejected local candidate: $rejection")
+        val mix = selection.mix ?: return selection
+        if (mix.bars == null || outgoing == null || incoming == null) return selection
+        val energy = TransitionEnergy.predict(outgoing, incoming, mix, checkNotNull(selection.window)) ?: return selection
+        return selection.copy(mix = mix.copy(energy = energy))
     }
 
     fun shapedFade(

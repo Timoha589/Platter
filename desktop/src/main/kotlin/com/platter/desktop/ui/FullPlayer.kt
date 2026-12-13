@@ -14,8 +14,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.snap
@@ -68,7 +66,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -125,7 +122,6 @@ import com.platter.desktop.i18n.t
 import com.platter.desktop.player.FADE_TICK_MS
 import com.platter.desktop.player.FadeMode
 import com.platter.desktop.player.FadeTransition
-import com.platter.desktop.player.PlayerState
 import com.platter.desktop.player.RepeatMode
 import kotlin.random.Random
 
@@ -143,8 +139,8 @@ private const val BACKGROUND_MS = 800
  */
 @Composable
 fun FullPlayer(app: AppController) {
-    val s by app.player.state.collectAsState()
-    val song = s.current
+    val s by app.player.controls()
+    val song = s.queue.current
 
     // With nothing playing there is nothing to show.
     LaunchedEffect(song == null) { if (song == null) app.fullPlayer = false }
@@ -377,7 +373,7 @@ private fun uprightPoses(w: Dp, h: Dp, wordsHeight: Int): Poses {
  * it is replacing has left.
  */
 @Composable
-private fun Arranged(app: AppController, s: PlayerState, song: Song?, forward: Boolean, upright: Boolean) {
+private fun Arranged(app: AppController, s: PlaybackControls, song: Song?, forward: Boolean, upright: Boolean) {
     val padding = if (upright) PaddingValues(start = 32.dp, end = 32.dp, top = 72.dp, bottom = 32.dp) else PaddingValues(start = 56.dp, end = 56.dp, top = 72.dp, bottom = 48.dp)
     BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
         val poses = remember(maxWidth, maxHeight, upright, app.wordsHeight) {
@@ -446,14 +442,14 @@ private fun Arranged(app: AppController, s: PlayerState, song: Song?, forward: B
             }
         }
 
-        if (s.autoMixTransition != null) {
+        if (s.fadeTransition?.mode == FadeMode.AutoMix) {
             Box(Modifier.offset(footer.x, footer.y - 19.dp).size(footer.w, 20.dp), contentAlignment = Alignment.Center) {
                 AutoMixLabel()
             }
         }
 
         Column(Modifier.offset(footer.x, footer.y).width(footer.w)) {
-            Seek(app, s)
+            Seek(app)
             Spacer(Modifier.height(18.dp))
             Transport(app, s)
             Spacer(Modifier.height(28.dp))
@@ -465,13 +461,8 @@ private fun Arranged(app: AppController, s: PlayerState, song: Song?, forward: B
 @Composable
 private fun AutoMixLabel() {
     var width by remember { mutableStateOf(1) }
-    val shimmer = rememberInfiniteTransition(label = "automix-shimmer")
-    val sweep by shimmer.animateFloat(
-        initialValue = -0.3f,
-        targetValue = 1.3f,
-        animationSpec = infiniteRepeatable(tween(1_900, easing = LinearEasing)),
-        label = "automix-shimmer-position",
-    )
+    val progress by rememberPlaybackSweep(durationMs = 1_900)
+    val sweep = -0.3f + 1.6f * progress
     val gray = PlatterColors.Mist
     val brush = Brush.horizontalGradient(
         0f to gray, 0.5f to Color.White, 1f to gray,
@@ -739,7 +730,8 @@ private fun Actions(app: AppController, song: Song?) {
 }
 
 @Composable
-private fun Seek(app: AppController, s: PlayerState) {
+private fun Seek(app: AppController) {
+    val s = app.player.timeline()
     if (s.current?.isLive == true) {
         Text(t("LIVE"), style = MaterialTheme.typography.labelMedium, color = PlatterColors.Green, modifier = Modifier.height(16.dp))
         return
@@ -758,7 +750,7 @@ private fun Seek(app: AppController, s: PlayerState) {
 }
 
 @Composable
-private fun Transport(app: AppController, s: PlayerState) {
+private fun Transport(app: AppController, s: PlaybackControls) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
         IconAction(
             Icons.Outlined.Shuffle, t("Shuffle"),
@@ -786,7 +778,7 @@ private fun Transport(app: AppController, s: PlayerState) {
 }
 
 @Composable
-private fun Volume(app: AppController, s: PlayerState, modifier: Modifier) {
+private fun Volume(app: AppController, s: PlaybackControls, modifier: Modifier) {
     Row(modifier.wheelVolume(app), verticalAlignment = Alignment.CenterVertically) {
         IconAction(
             if (s.volume == 0) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,

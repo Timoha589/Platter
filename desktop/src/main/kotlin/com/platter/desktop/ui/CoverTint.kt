@@ -38,8 +38,7 @@ fun rememberCoverPalette(app: AppController, coverArtId: String?): CoverPalette?
 @Composable
 private fun <T : Any> rememberFromCover(app: AppController, coverArtId: String?, read: (org.jetbrains.skia.Bitmap) -> T): T? {
     val context = LocalPlatformContext.current
-    val local = remember(coverArtId, app.downloadsVersion) { app.localCover(coverArtId) }
-    val model: Any? = local ?: coverArtId?.let { app.client?.coverArtUrl(it, 64) }
+    val model = rememberCoverModel(app, coverArtId, 64)
     var result by remember(model) { mutableStateOf<T?>(null) }
     LaunchedEffect(model) {
         if (model == null) return@LaunchedEffect

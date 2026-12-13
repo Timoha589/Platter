@@ -110,7 +110,6 @@ public class AlbumHorizontalAdapter extends RecyclerView.Adapter<AlbumHorizontal
     public void setItems(List<AlbumID3> albums) {
         this.albumsFull = albums != null ? albums : Collections.emptyList();
         filtering.filter(currentFilter);
-        notifyDataSetChanged();
     }
 
     @Override

@@ -50,7 +50,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.platter.desktop.AppController
+import com.platter.desktop.ui.currentTrackId
 import com.platter.desktop.Screen
 import com.platter.desktop.api.Album
 import com.platter.desktop.api.Song
@@ -210,7 +210,7 @@ private fun PagedAlbumList(
 @Composable
 private fun RecentSongsList(app: AppController, key: Any, title: String, first: List<Song>) {
     val list = rememberPageListState()
-    val player by app.player.state.collectAsState()
+    val currentId by app.player.currentTrackId()
     val pages = rememberPages(key, { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }, first, identity = { it.id }) { offset, size ->
         // Null now means the login has gone since the first page: nothing more to read.
         app.recentlyPlayedSongs(offset, size).orEmpty()
@@ -226,7 +226,7 @@ private fun RecentSongsList(app: AppController, key: Any, title: String, first: 
                     OutlinedPill(t("Shuffle")) { app.player.play(songs.shuffled()) }
                 }
             }
-            trackTable(app, songs, player.current?.id, showAlbum = maxWidth >= TABLE_ALBUM_MIN_WIDTH)
+            trackTable(app, songs, currentId, showAlbum = maxWidth >= TABLE_ALBUM_MIN_WIDTH)
             item { PagesFooter(pages) { SkeletonGroup { SkeletonTracks(count = 2) } } }
         }
     }
@@ -332,7 +332,7 @@ fun GenrePage(app: AppController, genre: String) {
 fun LikedPage(app: AppController) {
     val client = app.client ?: return
     val loader = rememberLoader(client) { app.liked().songs.orEmpty() }
-    val player by app.player.state.collectAsState()
+    val currentId by app.player.currentTrackId()
 
     LoadView(loader, loading = { PlaylistSkeleton { LikedCover(232.dp) } }) { songs ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -356,7 +356,7 @@ fun LikedPage(app: AppController) {
             if (songs.isEmpty()) {
                 item { Text(t("Songs you like with the heart show up here."), style = MaterialTheme.typography.bodyMedium, color = PlatterColors.Mist, modifier = Modifier.padding(24.dp)) }
             }
-            trackTable(app, songs, player.current?.id, showAlbum = maxWidth >= TABLE_ALBUM_MIN_WIDTH)
+            trackTable(app, songs, currentId, showAlbum = maxWidth >= TABLE_ALBUM_MIN_WIDTH)
             item { Spacer(Modifier.height(24.dp)) }
         }
         }
