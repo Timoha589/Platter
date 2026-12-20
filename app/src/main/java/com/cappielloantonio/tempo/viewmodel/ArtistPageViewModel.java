@@ -16,10 +16,7 @@ import com.cappielloantonio.tempo.subsonic.models.Child;
 import java.util.List;
 
 public class ArtistPageViewModel extends AndroidViewModel {
-    /**
-     * How many of an artist's most played tracks the page shows. The rest are
-     * behind "see all"; twenty pushed the albums a long scroll down the page.
-     */
+    /** Limit only the popularity preview on the artist page. */
     public static final int TOP_SONGS_COUNT = 10;
 
     /**

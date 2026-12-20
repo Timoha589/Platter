@@ -378,6 +378,40 @@ class InteractionTest {
     }
 
     @Test
+    fun `a marked playlist still appends another copy and checks follow the chosen song`() = FakeSubsonic().use { fake ->
+        runDesktopComposeUiTest(1280, 800) {
+            val app = app(fake)
+            try {
+                open(app)
+                fun choose(id: String) {
+                    app.dialog = AppDialog.AddToPlaylist(listOf(Song().apply {
+                        this.id = id
+                        title = "Same title"
+                    }))
+                    step()
+                }
+
+                choose("s2-1")
+                onNodeWithContentDescription("Already in playlist").assertIsDisplayed().performClick()
+                step()
+                assertEquals(listOf("s2-1", "s2-2", "s2-1"), fake.playlistSongs("p2"))
+                assertNull(app.dialog)
+
+                choose("s2-3")
+                onAllNodesWithContentDescription("Already in playlist").assertCountEquals(0)
+                onAllNodesWithText("Late night").onLast().performClick()
+                step()
+                choose("s2-3")
+                onNodeWithContentDescription("Already in playlist").assertIsDisplayed().performClick()
+                step()
+                assertEquals(listOf("s1-1", "s4-2", "s5-3", "s2-3", "s2-3"), fake.playlistSongs("p1"))
+            } finally {
+                app.shutdown()
+            }
+        }
+    }
+
+    @Test
     fun `an album goes into a playlist from its menu`() = FakeSubsonic().use { fake ->
         runDesktopComposeUiTest(1280, 800) {
             val app = app(fake)
@@ -391,6 +425,7 @@ class InteractionTest {
             onNodeWithText("Add to playlist…").performClick()
             step()
             // "Focus" is in the sidebar as well; the dialog is the last of the two.
+            onAllNodesWithContentDescription("Already in playlist").assertCountEquals(0)
             onAllNodesWithText("Focus").onLast().performClick()
             step()
 

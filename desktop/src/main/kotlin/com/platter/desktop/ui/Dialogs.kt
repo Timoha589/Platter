@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.filled.DragHandle
@@ -59,6 +60,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -90,6 +92,7 @@ import com.platter.desktop.player.EqPresets
 import com.platter.desktop.player.EqSettings
 import com.platter.desktop.api.Artist
 import com.platter.desktop.api.Song
+import kotlinx.coroutines.CancellationException
 
 // --- a text field --------------------------------------------------------------
 
@@ -350,6 +353,11 @@ private fun ConfirmDialog(title: String, message: String, ok: String, onCancel: 
 @Composable
 private fun AddToPlaylistDialog(app: AppController, songs: List<Song>, close: () -> Unit) {
     val what = if (songs.size == 1) "“${songs.single().title.orEmpty()}”" else tn(songs.size, "%d song", "%d songs")
+    val client = app.client
+    val songIds = remember(songs) { songs.mapNotNull { it.id }.toSet() }
+    val version = app.playlistVersion
+    // Keep only the answer for each visible row, and only for this dialog.
+    val membership = remember(client, songIds, version) { mutableStateMapOf<String, Boolean>() }
     DialogCard(t("Add %s to", what)) {
         LazyColumn(Modifier.heightIn(max = 360.dp)) {
             item {
@@ -366,6 +374,25 @@ private fun AddToPlaylistDialog(app: AppController, songs: List<Song>, close: ()
             }
             // Only the listener's own: someone else's public playlist cannot be added to.
             items(app.ownPlaylists) { playlist ->
+                val id = playlist.id
+                if (client != null && id != null && songIds.isNotEmpty() && playlist.songCount != 0) {
+                    LaunchedEffect(client, id, songIds, version) {
+                        if (id in membership) return@LaunchedEffect
+                        try {
+                            val entries = client.playlist(id).entries.orEmpty()
+                            val missing = songIds.toMutableSet()
+                            for (entry in entries) {
+                                missing.remove(entry.id)
+                                if (missing.isEmpty()) break
+                            }
+                            membership[id] = missing.isEmpty()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // A failed lookup must not prevent adding the track.
+                        }
+                    }
+                }
                 Row(
                     Modifier.fillMaxWidth().height(52.dp).clip(PlatterShapes.Card).clickable { app.addToPlaylist(playlist, songs); close() }.padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -375,6 +402,10 @@ private fun AddToPlaylistDialog(app: AppController, songs: List<Song>, close: ()
                     Column(Modifier.weight(1f)) {
                         Text(playlist.name.orEmpty(), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(tn(playlist.songCount ?: 0, "%d song", "%d songs"), style = MaterialTheme.typography.bodySmall, color = PlatterColors.Mist)
+                    }
+                    if (id != null && membership[id] == true) {
+                        Spacer(Modifier.width(12.dp))
+                        Icon(Icons.Outlined.Check, t("Already in playlist"), Modifier.size(24.dp), tint = PlatterColors.Green)
                     }
                 }
             }

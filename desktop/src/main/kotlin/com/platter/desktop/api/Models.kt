@@ -332,6 +332,8 @@ class Song {
 
 /** The Android app's `AlbumID3`; with `songs` filled in this is what getAlbum returns. */
 class Album {
+    var releaseDate: AlbumDate? = null
+    var originalReleaseDate: AlbumDate? = null
     var id: String? = null
     var name: String? = null
     var artist: String? = null
@@ -373,6 +375,12 @@ class Artist {
 
     @SerializedName("album")
     var albums: List<Album>? = null
+}
+
+class AlbumDate {
+    var year: Int? = null
+    var month: Int? = null
+    var day: Int? = null
 }
 
 class Playlist {

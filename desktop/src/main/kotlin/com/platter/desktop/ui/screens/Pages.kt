@@ -45,6 +45,7 @@ import com.platter.desktop.AppDialog
 import com.platter.desktop.Screen
 import com.platter.desktop.api.Album
 import com.platter.desktop.api.ArtistCredit
+import com.platter.desktop.api.allArtistTracks
 import com.platter.desktop.api.Song
 import com.platter.desktop.ui.AlbumCard
 import com.platter.desktop.ui.ArtistCard
@@ -180,14 +181,13 @@ fun ArtistPage(app: AppController, id: String) {
     LoadView(loader, loading = { DetailSkeleton(192.dp, CircleShape) { SkeletonGrid() } }) { artist ->
         // Albums newest first; the rest of the page arrives on its own, and a server without agents just has less.
         val albums = artist.albums.orEmpty().sortedByDescending { it.year ?: 0 }
-        val topSongs = rememberLoader(client to id) { client.topSongs(artist.name.orEmpty(), 10) }.state
+        val topSongs = rememberLoader(client to id) { client.topSongs(artist.name.orEmpty(), POPULAR_PREVIEW) }.state
         val artistInfo = rememberLoader(client to id) { client.artistInfo(id) }.state
         val info = (artistInfo as? Load.Ready)?.value
         val bio = remember(info?.biography) { cleanBiography(info?.biography) }
         // Songs made with others: the server files them under a joint artist of their own, so the albums miss them.
         val collaborations = rememberLoader(client to "collaborations:$id") { app.collaborations(artist.name.orEmpty()) }
             .state
-        var showAllTop by remember(id) { mutableStateOf(false) }
         var showAllCollaborations by remember(id) { mutableStateOf(false) }
         var bioOpen by remember(id) { mutableStateOf(false) }
 
@@ -217,19 +217,19 @@ fun ArtistPage(app: AppController, id: String) {
                 }
             }
 
-            val top = (topSongs as? Load.Ready)?.value.orEmpty()
+            val top = (topSongs as? Load.Ready)?.value.orEmpty().take(POPULAR_PREVIEW)
             if (topSongs is Load.Loading) {
-                item(span = { GridItemSpan(maxLineSpan) }) { TrackSectionSkeleton(t("Popular"), TOP_AT_FIRST) }
-            } else if (top.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) { TrackSectionSkeleton(t("Popular"), POPULAR_PREVIEW) }
+            } else {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(horizontal = 12.dp)) {
-                        SectionHeader(t("Popular"), Modifier.padding(horizontal = PlatterSpacing.Bleed))
-                        val shown = if (showAllTop) top else top.take(TOP_AT_FIRST)
-                        shown.forEachIndexed { i, song ->
+                        SectionHeader(
+                            if (top.isEmpty()) t("Songs") else t("Popular"),
+                            Modifier.padding(horizontal = PlatterSpacing.Bleed),
+                            onSeeAll = { app.navigate(Screen.ArtistTracks(id)) },
+                        )
+                        top.forEachIndexed { i, song ->
                             TrackRow(app, song, "${i + 1}", isCurrent = song.id != null && song.id == currentId, onPlay = { app.player.play(top, i) }, coverArtId = song.coverArtId)
-                        }
-                        if (top.size > TOP_AT_FIRST) {
-                            Row(Modifier.padding(top = 8.dp, start = 12.dp)) { Chip(if (showAllTop) t("Show fewer") else t("Show more"), false) { showAllTop = !showAllTop } }
                         }
                     }
                 }
@@ -283,6 +283,15 @@ fun ArtistPage(app: AppController, id: String) {
 }
 
 @Composable
+fun ArtistTracksPage(app: AppController, id: String) {
+    val client = app.client ?: return
+    val loader = rememberLoader(client to id) { client.allArtistTracks(id) }
+    LoadView(loader, loading = { DetailSkeleton(192.dp, CircleShape) { SkeletonTracks() } }) { (artist, songs) ->
+        ArtistSongList(app, artist.name.orEmpty(), artist.coverArtId, t("All tracks"), songs)
+    }
+}
+
+@Composable
 private fun BiographySkeleton() {
     Column(Modifier.padding(horizontal = PlatterSpacing.Gutter)) {
         SectionHeader(t("Biography"))
@@ -294,7 +303,7 @@ private fun BiographySkeleton() {
     }
 }
 
-private const val TOP_AT_FIRST = 5
+private const val POPULAR_PREVIEW = 5
 private const val COLLABORATIONS_AT_FIRST = 5
 
 /** The songs an artist shares a credit on, a row each so the grid builds only the ones in view. Each reads who with. */
@@ -325,40 +334,46 @@ private fun LazyGridScope.collaborationItems(app: AppController, songs: List<Son
 fun CollaboratorPage(app: AppController, name: String) {
     val client = app.client ?: return
     val loader = rememberLoader(client to "collaborator:$name") { app.collaborations(name) }
-    val currentId by app.player.currentTrackId()
-
     LoadView(loader, loading = {
         DetailSkeleton(192.dp, CircleShape) { TrackSectionSkeleton(t("Collaborations"), 5) }
     }) { songs ->
-        LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState()) {
-            item {
-                Column {
-                    Row(Modifier.fillMaxWidth().padding(24.dp), verticalAlignment = Alignment.Bottom) {
-                        Cover(app, songs.firstOrNull()?.coverArtId, 192.dp, CircleShape)
-                        Spacer(Modifier.width(24.dp))
-                        Column {
-                            Text(t("Artist"), style = MaterialTheme.typography.labelMedium)
-                            Text(name, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 8.dp))
-                            Text(tn(songs.size, "%d song", "%d songs"), style = MaterialTheme.typography.bodyMedium, color = PlatterColors.Mist)
-                        }
+        ArtistSongList(app, name, songs.firstOrNull()?.coverArtId, t("Collaborations"), songs)
+    }
+}
+
+@Composable
+private fun ArtistSongList(app: AppController, name: String, coverArtId: String?, heading: String, songs: List<Song>) {
+    val currentId by app.player.currentTrackId()
+    LazyColumn(Modifier.fillMaxSize(), state = rememberPageListState()) {
+        item {
+            Column {
+                Row(Modifier.fillMaxWidth().padding(PlatterSpacing.Gutter), verticalAlignment = Alignment.Bottom) {
+                    Cover(app, coverArtId, 192.dp, CircleShape)
+                    Spacer(Modifier.width(24.dp))
+                    Column {
+                        Text(t("Artist"), style = MaterialTheme.typography.labelMedium)
+                        Text(name, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 8.dp))
+                        Text(tn(songs.size, "%d song", "%d songs"), style = MaterialTheme.typography.bodyMedium, color = PlatterColors.Mist)
                     }
-                    Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                }
+                if (songs.isNotEmpty()) {
+                    Row(Modifier.padding(horizontal = PlatterSpacing.Gutter, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         PlayCircle { app.player.play(songs) }
                         OutlinedPill(t("Shuffle")) { app.player.play(songs.shuffled()) }
                     }
-                    SectionHeader(t("Collaborations"), Modifier.padding(horizontal = PlatterSpacing.Gutter))
                 }
+                SectionHeader(heading, Modifier.padding(horizontal = PlatterSpacing.Gutter))
             }
-            if (songs.isEmpty()) {
-                item { Text(t("No songs found for %s", name), style = MaterialTheme.typography.bodyMedium, color = PlatterColors.Mist, modifier = Modifier.padding(horizontal = PlatterSpacing.Gutter)) }
-            }
-            itemsIndexed(songs) { i, song ->
-                Column(Modifier.padding(horizontal = 12.dp)) {
-                    TrackRow(app, song, "${i + 1}", isCurrent = song.id != null && song.id == currentId, onPlay = { app.player.play(songs, i) }, coverArtId = song.coverArtId)
-                }
-            }
-            item { Spacer(Modifier.height(24.dp)) }
         }
+        if (songs.isEmpty()) {
+            item { Text(t("No songs found for %s", name), style = MaterialTheme.typography.bodyMedium, color = PlatterColors.Mist, modifier = Modifier.padding(horizontal = PlatterSpacing.Gutter)) }
+        }
+        itemsIndexed(songs) { i, song ->
+            Column(Modifier.padding(horizontal = PlatterSpacing.Bleed)) {
+                TrackRow(app, song, "${i + 1}", isCurrent = song.id != null && song.id == currentId, onPlay = { app.player.play(songs, i) }, coverArtId = song.coverArtId)
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 

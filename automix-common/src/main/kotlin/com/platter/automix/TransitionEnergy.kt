@@ -1,140 +1,118 @@
 package com.platter.automix
 
-import kotlin.math.pow
-import kotlin.math.sqrt
+internal enum class EnergyStyle {
+    Neutral, Calm, Driving, Rising, Falling;
 
-/** Predictions sampled at planning time. No track analysis or filtering on the playback thread. */
-internal data class TransitionEnergy(val points: List<Point>, val lateVocal: Boolean) {
-    data class Point(val gain: Float, val keepOut: Float, val keepIn: Float)
-
-    fun at(progress: Float): Point {
-        val index = progress.coerceIn(0f, 1f) * points.lastIndex
-        val i = index.toInt()
-        val a = points[i]
-        val b = points[minOf(i + 1, points.lastIndex)]
-        fun lerp(left: Float, right: Float) = MixTempo.glideRate(left, right, index - i)
-        return Point(lerp(a.gain, b.gain), lerp(a.keepOut, b.keepOut), lerp(a.keepIn, b.keepIn))
+    fun preferredRange(harmony: Harmony): LongRange {
+        val range = harmony.preferredMs
+        if (harmony == Harmony.Clash) return range
+        return when (this) {
+            Calm -> (range.first + 2_000)..(range.last + 4_000)
+            Driving -> (range.first - 2_000)..range.last
+            else -> range
+        }
     }
 
-    companion object {
-        fun predict(from: TrackStructure, to: TrackStructure, plan: BeatMixPlan, window: FadeWindow): TransitionEnergy? {
-            val out = from.audioLevels ?: return null
-            val incoming = to.audioLevels ?: return null
-            val a = from.downbeatsMs ?: return null
-            val b = to.downbeatsMs ?: return null
-            val lowA = from.barLevels?.takeIf { it.covers(a) }?.lowDb ?: return null
-            val lowB = to.barLevels?.takeIf { it.covers(b) }?.lowDb ?: return null
-            val span = window.fadeMs
-            if (span <= 0 || !out.covers(window.startMs - 2_500, window.startMs + span) ||
-                !incoming.covers(window.cueMs, plan.incomingBeatMs + 2_500)) return null
-            val end = window.startMs + span
-            val rate = plan.tempoRatio
-            // Compare each deck to its own nearby solo, independently of ReplayGain.
-            fun reference(levels: TrackAudioLevels, start: Long): Double? {
-                val samples = (0..4).map { levels.at(start + it * 500) ?: return null }
-                return samples.sorted()[2].takeIf { it >= -35 }
-            }
-            val before = reference(out, window.startMs - 2_500) ?: return null
-            val after = reference(incoming, plan.incomingBeatMs + 500) ?: return null
-            val lateVocal = plan.outgoingVocal && plan.bassHandoffMs == null && span in 2_500..8_000 &&
-                (out.at(end - 500) ?: return null) >= before - 6 &&
-                to.vocalTiming?.sings(window.cueMs, plan.incomingBeatMs) != true
-            val envelope = FadeEnvelope(span, true, plan.copy(energy = null), window.startMs, false,
-                lateVocal = lateVocal)
-            fun power(delta: Double) = 10.0.pow(delta.coerceIn(-24.0, 6.0) / 10)
-            fun lowAt(grid: List<Long>, band: List<Int?>, ms: Long): Int? {
-                val hit = grid.binarySearch(ms)
-                return band.getOrNull(if (hit >= 0) hit else -hit - 2)
-            }
-            val steps = (span / 500).toInt().coerceIn(4, 96)
-            return TransitionEnergy((0..steps).map { i ->
-                val x = i.toFloat() / steps
-                val elapsed = span * i / steps
-                val left = window.startMs + elapsed
-                val right = window.cueMs + (elapsed * rate).toLong()
-                val levels = envelope.levels(x, elapsed.toDouble())
-                val ga = levels.outgoing
-                val gb = levels.incoming
-                val levelA = out.at(left) ?: return null
-                val levelB = incoming.at(right) ?: return null
-                val predicted = ga * ga * power(levelA - before) + gb * gb * power(levelB - after)
-                // Taper at both ends. Never ask a player for gain above unity.
-                val amount = minOf(1f, (left - window.startMs) / 750f, (end - left) / 750f)
-                // Reserve more headroom on dense masters when both decks are loud.
-                val loud = ((minOf(levelA, levelB) + 16) / 8).coerceIn(0.0, 1.0)
-                val ceiling = (1.15 - loud * 0.35 * minOf(1f, 2 * minOf(ga, gb))).coerceAtLeast(0.80)
-                val scale = (1 / sqrt(predicted)).coerceIn(0.80, ceiling).toFloat()
-                val bassA = lowAt(a, lowA, left)
-                val bassB = lowAt(b, lowB, right)
-                // Keep some of the stronger line while its replacement is still thin.
-                fun keep(own: Int?, other: Int?): Float {
-                    if (own == null || other == null || own < -6 || plan.bassHandoffMs != null) return 0f
-                    return ((-6 - other) / 10f).coerceIn(0f, 1f) * amount
-                }
-                Point(1f + (scale - 1f) * amount, keep(bassA, bassB), keep(bassB, bassA))
-            }, lateVocal)
+    /** Keep the endpoints fixed. A quiet intro builds gradually, a quiet exit gets room sooner. */
+    fun shape(position: Float, progress: Float): Float {
+        val smooth = MixTempo.glideRate(0f, 1f, progress)
+        return when (this) {
+            Neutral -> position
+            Calm -> 0.35f * position + 0.65f * smooth
+            Driving -> MixTempo.glideRate(0f, 1f, position)
+            Rising -> 0.55f * position + 0.45f * smooth * smooth
+            Falling -> 0.55f * position + 0.45f * (1f - (1f - smooth) * (1f - smooth))
         }
     }
 }
 
-// TrackAudioLevels.at clamps outside the cache. Don't extrapolate a single sample
-// over an unmeasured passage when deciding to move a cue or change the EQ.
-private fun TrackAudioLevels.covers(start: Long, end: Long): Boolean {
-    val data = momentaryLufs ?: return false
-    return stepMs in 100..500 && data.isNotEmpty() &&
-        start >= startMs - stepMs && end <= startMs + (data.lastIndex + 2L) * stepMs
+// Compare the local passage to nearby music on the same recording, independent of mastering gain.
+private fun TrackStructure.localEnergy(start: Long, end: Long): Double? {
+    val global = audioMuse?.energy?.takeIf { it in 0.0..1.0 }
+    val levels = audioLevels ?: return global
+    val left = (start - 12_000).coerceAtLeast(0)
+    val right = minOf(durationMs, end + 12_000)
+    if (right <= left || end <= start) return global
+    val reference = (0..15).mapNotNull { levels.sample(left + (right - left) * it / 15) }
+        .filter { it > -48 }.sorted()
+    if (reference.size < 4) return global
+    val local = (1..5).mapNotNull { levels.sample(start + (end - start) * it / 6) }.sorted()
+    if (local.size < 3) return global
+    val delta = local[local.size / 2] - reference[reference.size * 3 / 4]
+    return ((global ?: 0.5) + (delta / 30).coerceIn(-0.4, 0.2)).coerceIn(0.0, 1.0)
 }
 
-/** Find the end of the last sustained sound, even when reverb keeps the silence gate open. */
-internal fun decayFade(window: FadeWindow, from: TrackStructure, to: TrackStructure,
-                       earliestMs: Long, maximumMs: Long): FadeWindow? {
-    val levels = from.audioLevels ?: return null
-    val intro = to.audioLevels ?: return null
-    val end = window.startMs + window.fadeMs
-    if (!levels.covers(end - 10_000, end) || !intro.covers(window.cueMs, window.cueMs + 2_000)) return null
-    val step = levels.stepMs
-    val data = levels.momentaryLufs ?: return null
-    val last = minOf(data.lastIndex, ((end - levels.startMs) / step).toInt())
-    val first = last - (10_000 / step).toInt()
-    if (first < 0) return null
-    val tail = data.subList(first, last + 1)
-    if (tail.any { !it.isFinite() }) return null
-    val reference = tail.sorted()[tail.size * 3 / 4]
-    if (reference < -30) return null
-    // Work backwards so an isolated rest before the last hit cannot move the transition.
-    val active = tail.indexOfLast { it >= maxOf(reference - 10, -32.0) }
-    if (active < 0 || tail.lastIndex - active < 2) return null
-    val anchor = levels.startMs + (first + active) * step
-    if (end - anchor !in 1_000..6_000 || tail.last() > reference - 16) return null
-    if (from.vocalTiming?.sings(anchor, end) == true || from.vocalTiming?.hints.orEmpty().any { it in anchor..end })
-        return null
-    val cue = window.cueMs
-    val entrance = (0..4).map { intro.at(cue + it * 500) ?: return null }
-    if (entrance.max() < -30) return null
-    val vocal = window.vocalOverlap
-    val rest = entrance.indexOfLast { it < -35 }
-    val longRest = entrance.count { it < -35 } > 1
-    // A slowly fading outro is still music. Require a clear drop in the next
-    // half second unless the other recording needs a bed under an opening rest.
-    val next = levels.at(anchor + 500) ?: return null
-    val drop = tail[active] - next
-    if (rest < 1 && drop < 4) return null
-    // Keep an immediate vocal close to the last syllable. Otherwise leave enough
-    // room for an intro with a pickup and a rest before its first full hit.
-    val lead = when {
-        vocal -> 0L
-        rest >= 1 -> (rest + 1) * 500L + if (longRest) 2_000L else 0L
-        drop >= 12 -> 1_250L
-        else -> 1_650L
+internal fun transitionEnergy(from: TrackStructure?, to: TrackStructure?, start: Long, end: Long,
+                              cue: Long, anchor: Long): EnergyStyle {
+    val a = from?.localEnergy(start, end) ?: return EnergyStyle.Neutral
+    val b = to?.localEnergy(cue, anchor) ?: return EnergyStyle.Neutral
+    return when {
+        b - a >= 0.24 -> EnergyStyle.Rising
+        a - b >= 0.24 -> EnergyStyle.Falling
+        maxOf(a, b) <= 0.4 -> EnergyStyle.Calm
+        minOf(a, b) >= 0.6 -> EnergyStyle.Driving
+        else -> EnergyStyle.Neutral
     }
-    val start = anchor - lead
-    val stop = if (vocal) end else minOf(end, anchor + 950)
-    if (start < earliestMs || stop - start !in AutoMixPlanner.MIN_FADE_MS..maximumMs ||
-        cue + stop - start > to.durationMs) return null
-    val release = when {
-        vocal -> 500L
-        rest < 1 && drop >= 12 -> lead + 250
-        else -> null
+}
+
+/** Require a measured bass entrance, a new full bar of bass and a simultaneous LUFS rise. */
+internal fun dropBars(track: TrackStructure, levels: TrackBarLevels?): Set<Int> {
+    val bars = track.downbeatsMs ?: return emptySet()
+    val low = levels?.lowDb ?: return emptySet()
+    val markers = track.bassEntries?.takeIf { it.version == 2 }?.downbeatsMs ?: return emptySet()
+    val loudness = track.audioLevels ?: return emptySet()
+    fun barLevel(i: Int): Double? {
+        val span = bars[i + 1] - bars[i]
+        if (span < 900) return null
+        val samples = (1..3).map { loudness.sample(bars[i] + span * it / 4) ?: return null }
+        return samples.sorted()[1]
     }
-    return window.copy(startMs = start, fadeMs = stop - start, releaseMs = release)
+    return buildSet {
+        for (marker in markers) {
+            if (marker !in 1..45_000L) continue
+            val i = nearest(bars, marker, 45) ?: continue
+            if (i !in 1 until low.size) continue
+            val before = low[i - 1] ?: continue
+            val after = low[i] ?: continue
+            if (after < -9 || after - before < 6) continue
+            val quiet = barLevel(i - 1) ?: continue
+            val loud = barLevel(i) ?: continue
+            if (loud > -36 && loud - quiet >= 3) add(i)
+        }
+    }
+}
+
+/** Measure the two decks independently on their own clocks, including half/double time. */
+internal class Midrange private constructor(
+    private val bars: List<Long>, private val mid: List<Int?>, private val choruses: List<TrackSection>,
+) {
+    companion object {
+        fun of(track: TrackStructure?): Midrange? {
+            val bars = track?.downbeatsMs ?: return null
+            val mid = track.barLevels?.takeIf { it.covers(bars) }?.midDb ?: return null
+            return Midrange(bars, mid, track.sections.orEmpty().filter { it.label == "chorus" })
+        }
+    }
+
+    // Interpolate across bar boundaries instead of stepping the EQ on a downbeat.
+    // At the two edges of the measured grid, cross back to the original EQ over 350 ms.
+    fun coverage(ms: Long): Float =
+        MixTempo.glideRate(0f, 1f, minOf(ms - bars.first(), bars.last() - ms) / 350f)
+
+    fun presence(ms: Long, incoming: Boolean): Float? {
+        val hit = bars.binarySearch(ms)
+        val i = if (hit >= 0) hit else -hit - 2
+        if (i !in mid.indices) return null
+        fun strength(index: Int): Float {
+            val db = mid[index] ?: return 0f
+            val dense = ((db + 18) / 14f).coerceIn(0f, 1f)
+            val chorus = incoming && choruses.any { (bars[index] + bars[index + 1]) / 2 in it.startMs until it.endMs }
+            return dense * if (chorus) 1.25f else 1f
+        }
+        val edge = if (ms - bars[i] < bars[i + 1] - ms) i else i + 1
+        if (edge !in 1 until mid.size) return strength(i)
+        val halfWidth = minOf(350L, (bars[edge] - bars[edge - 1]) / 2, (bars[edge + 1] - bars[edge]) / 2)
+        if (halfWidth <= 0) return null
+        return MixTempo.glideRate(strength(edge - 1), strength(edge), 0.5f + (ms - bars[edge]) / (2f * halfWidth))
+    }
 }

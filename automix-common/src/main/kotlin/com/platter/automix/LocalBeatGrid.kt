@@ -42,14 +42,11 @@ internal object LocalBeatGrid {
         }.distinct().singleOrNull()?.takeIf { MixTempo.sameDuration(it.durationMs, duration * 1_000L) }
     }
 
-    data class Candidate(val mix: BeatMixPlan, val errorMs: Double)
-
-    fun candidates(from: RecordingMetadata, to: RecordingMetadata, durationMs: Long, fade: FadeWindow): List<Candidate> {
-        val outgoing = track(from)?.takeIf { MixTempo.sameDuration(it.durationMs, durationMs) } ?: return emptyList()
-        val incoming = track(to) ?: return emptyList()
+    fun plan(from: RecordingMetadata, to: RecordingMetadata, durationMs: Long, fade: FadeWindow): BeatMixPlan? {
+        val outgoing = track(from)?.takeIf { MixTempo.sameDuration(it.durationMs, durationMs) } ?: return null
+        val incoming = track(to) ?: return null
         val end = minOf(durationMs, outgoing.durationMs)
         val tail = outgoing.outro.filter { it < end }
-        val candidates = mutableListOf<Candidate>()
 
         for ((i, outgoingBeat) in tail.withIndex()) {
             if (outgoingBeat !in fade.startMs..(fade.startMs + MAX_OUTRO_SHIFT_MS)) continue
@@ -62,40 +59,17 @@ internal object LocalBeatGrid {
                 if (incomingBeat > MAX_INTRO_SKIP_MS || j + beats.size > incoming.intro.size) break
                 val intro = incoming.intro.subList(j, j + beats.size)
                 val incomingPeriod = period(intro)
-                val ratio = incomingPeriod / period
-                if (ratio !in MixTempo.supportedTempoRatios || !isSteady(intro, incomingPeriod)) continue
-                val (rate, error) = fit(beats, intro, ratio)
-                if (error > MAX_PHASE_ERROR_MS) continue
-                val plan = BeatMixPlan(
+                val rate = incomingPeriod / period
+                if (rate !in MixTempo.supportedTempoRatios || !isSteady(intro, incomingPeriod)) continue
+                if (beats.indices.any { abs(beats[it] - outgoingBeat - (intro[it] - incomingBeat) / rate) > MAX_PHASE_ERROR_MS }) continue
+
+                return BeatMixPlan(
                     outgoingBeat, incomingBeat, (incomingBeat - CUE_LEAD_MS).coerceAtLeast(0), incoming.durationMs, rate,
                     outgoingBeatPeriodMs = period,
                 )
-                candidates.add(Candidate(plan, error))
             }
         }
-        return candidates
-    }
-
-    /** Keep the first beat fixed. Fit the slope over every paired beat, accepting it only
-     * when it reduces both the worst residual and the error in the middle of the fade. */
-    private fun fit(out: List<Long>, incoming: List<Long>, ratio: Double): Pair<Double, Double> {
-        var xx = 0.0
-        var xy = 0.0
-        for (i in 1..out.lastIndex) {
-            val x = (out[i] - out.first()).toDouble()
-            xx += x * x
-            xy += x * (incoming[i] - incoming.first())
-        }
-        fun error(rate: Double, range: IntRange) = range.maxOf {
-            abs((incoming[it] - incoming.first()) / rate - (out[it] - out.first()))
-        }
-        val original = error(ratio, out.indices)
-        val fit = xy / xx
-        if (fit !in MixTempo.supportedTempoRatios) return ratio to original
-        val worst = error(fit, out.indices)
-        val middle = 1 until out.lastIndex
-        return if (worst < original && error(fit, middle) < error(ratio, middle)) fit to worst
-        else ratio to original
+        return null
     }
 
     private fun period(beats: List<Long>): Double = (beats.last() - beats.first()).toDouble() / beats.lastIndex

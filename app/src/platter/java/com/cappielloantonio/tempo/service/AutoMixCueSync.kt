@@ -19,9 +19,9 @@ internal class AutoMixCueSync {
     var retries = 0
         private set
 
-    fun reset(startMs: Long, overlapMs: Long) {
+    fun reset(startMs: Long, overlapMs: Long, minimumMs: Long = AutoMixPlanner.MIN_FADE_MS) {
         this.startMs = startMs
-        latestStartMs = startMs + minOf(MAX_START_DELAY_MS, overlapMs / 3, (overlapMs - AutoMixPlanner.MIN_FADE_MS).coerceAtLeast(0))
+        latestStartMs = startMs + minOf(MAX_START_DELAY_MS, overlapMs / 3, (overlapMs - minimumMs).coerceAtLeast(0))
         retries = 0
         resetClockSample()
     }

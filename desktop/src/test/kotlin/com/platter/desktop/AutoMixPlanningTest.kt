@@ -1,322 +1,196 @@
 package com.platter.desktop
 
-import com.google.gson.Gson
-import com.platter.automix.AutoMixPlanner
-import com.platter.automix.BeatMixPlan
+import com.platter.automix.AudioMuseFeatures
+import com.platter.automix.EnergyStyle
 import com.platter.automix.FadeEnvelope
-import com.platter.automix.FadeWindow
-import com.platter.automix.LocalBeatGrid
-import com.platter.automix.MixTempo
-import com.platter.automix.StructureMix
+import com.platter.automix.Harmony
 import com.platter.automix.TrackAudioLevels
+import com.platter.automix.harmony
+import com.platter.automix.Pulse
+import com.platter.automix.StructureMix
 import com.platter.automix.TrackBarLevels
 import com.platter.automix.TrackBassEntries
 import com.platter.automix.TrackSection
 import com.platter.automix.TrackStructure
-import com.platter.automix.TransitionEnergy
-import com.platter.automix.decayFade
-import com.platter.automix.VocalTiming
-import com.platter.automix.alignPulse
-import com.platter.automix.Pulse
-import com.platter.automix.tempoChangeCost
-import com.platter.search.RecordingMetadata
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AutoMixPlanningTest {
     private val duration = 96_000L
-    private fun grid(beat: Long, outgoing: Boolean, offset: (Int) -> Long? = { 0L }): TrackStructure {
-        val beats = (0L..duration step beat).toList()
-        val part = if (outgoing) TrackSection(72_000, duration, "outro") else TrackSection(0, 24_000, "intro")
-        return TrackStructure(duration, beats, beats.filterIndexed { i, _ -> i % 4 == 0 }, listOf(part),
-            beatOffsetsMs = beats.indices.map(offset))
+
+    private fun grid(period: Long, outgoing: Boolean, span: Long = 12_000L): TrackStructure {
+        val section = if (outgoing) TrackSection(duration - span, duration, "outro") else TrackSection(0, span, "intro")
+        return TrackStructure(duration, (0L..duration step period).toList(),
+            (0L..duration step period * 4).toList(), listOf(section))
     }
 
-    private fun choose(from: TrackStructure, to: TrackStructure): StructureMix.Selection {
-        fun song(name: String, ms: Long) = RecordingMetadata(name, "Artist", null, (ms / 1000).toInt(), null, null)
-        return AutoMixPlanner.beatMix(song("out", from.durationMs), song("in", to.durationMs), from.durationMs,
-            checkNotNull(AutoMixPlanner.standardFade(from.durationMs, to.durationMs)), from, to, 1_000)
+    private fun choose(a: TrackStructure, b: TrackStructure) = StructureMix.plan(a, b, duration, duration, 0)
+
+    @Test
+    fun `energy follows the actual passage and leaves ordinary fades alone`() {
+        fun track(energy: Double) = TrackStructure(duration, audioMuse = AudioMuseFeatures(energy = energy))
+        fun fade(a: TrackStructure, b: TrackStructure, auto: Boolean = true) =
+            FadeEnvelope(8_000, auto, null, 88_000, false, a, b)
+        val quiet = track(0.2)
+        val loud = track(0.85)
+        assertEquals(EnergyStyle.Calm, fade(quiet, quiet).energy)
+        assertEquals(EnergyStyle.Driving, fade(loud, loud).energy)
+        assertEquals(EnergyStyle.Rising, fade(quiet, loud).energy)
+        assertEquals(EnergyStyle.Falling, fade(loud, quiet).energy)
+        assertEquals(EnergyStyle.Neutral, fade(loud, quiet, false).energy)
+        val softIntro = loud.copy(audioLevels = TrackAudioLevels(300, 500, List(192) { if (it < 16) -29.0 else -12.0 }))
+        assertEquals(EnergyStyle.Falling, fade(loud, softIntro).energy)
+        assertTrue(fade(quiet, loud).levels(0.5f, 4000.0).incoming < fade(loud, quiet).levels(0.5f, 4000.0).incoming)
     }
 
     @Test
-    fun `a reverb tail gives way to an immediate vocal without cutting a final hit or word`() {
-        val levels = TrackAudioLevels(0, 500, List(188) { -10.0 } + listOf(-32.0, -40.0, -48.0, -55.0, -62.0))
-        val from = grid(500, true).copy(audioLevels = levels, sections = listOf(TrackSection(80_000, duration, "chorus")))
-        val to = grid(500, false).copy(audioLevels = TrackAudioLevels(0, 500, List(20) { -10.0 }),
-            sections = listOf(TrackSection(0, 20_000, "verse")))
-        val window = assertNotNull(choose(from, to).window)
-        assertTrue(window.vocalOverlap)
-        assertEquals(93_500, window.startMs)
-        assertEquals(500, window.releaseMs)
-        val envelope = FadeEnvelope(window.fadeMs, true, null, window.startMs, false, true, window.releaseMs)
-        assertEquals(0f, envelope.levels(0f, 0.0).incoming)
-        assertEquals(1f, envelope.levels(envelope.progressAt(500), 500.0).incoming)
-        val fallback = FadeWindow(94_500, 1_500, vocalOverlap = true)
-        assertNull(decayFade(fallback, from, to, 94_000, 10_000))
-        val finalHit = levels.copy(momentaryLufs = levels.momentaryLufs!!.dropLast(2) + listOf(-8.0, -44.0))
-        assertNull(decayFade(fallback, from.copy(audioLevels = finalHit), to, 0, 10_000))
-        val words = assertNotNull(VocalTiming.from(duration, "main", true, 0,
-            listOf(95_000), listOf(VocalTiming.Cue(0, 95_000, 95_500))))
-        assertNull(decayFade(fallback, from.copy(vocalTiming = words), to, 0, 10_000))
-        assertNull(decayFade(fallback, from, to.copy(audioLevels = null), 0, 10_000))
+    fun `Drop Mix requires both a bass marker and an audible rise and lands on the exit`() {
+        val a = grid(500, true, 16_000)
+        val b = grid(500, false, 24_000).copy(
+            bassEntries = TrackBassEntries(2, listOf(16_000)),
+            barLevels = TrackBarLevels(1, List(48) { if (it < 8) -25 else 0 }, List(48) { 0 }),
+            audioLevels = TrackAudioLevels(300, 500, List(192) { if (it < 32) -21.0 else -12.0 }),
+        )
+        val plan = assertNotNull(choose(a, b).mix)
+        assertTrue(plan.dropMix)
+        assertEquals(16_000L, plan.incomingBeatMs)
+        assertEquals(duration, plan.bassHandoffMs)
+        val fade = FadeEnvelope(16_000, true, plan, 80_000, false, a, b)
+        assertTrue(fade.dropMix)
+        assertEquals(1f, fade.levels(1f, 16_000.0).incoming)
+        assertFalse(assertNotNull(choose(a, b.copy(bassEntries = TrackBassEntries(2, emptyList()))).mix).dropMix)
+        assertFalse(assertNotNull(choose(a, b.copy(audioLevels = null)).mix).dropMix)
+        assertFalse(assertNotNull(choose(a, b.copy(barLevels = TrackBarLevels(1, emptyList(), emptyList()))).mix).dropMix)
     }
 
     @Test
-    fun `measured bass stays under a thin intro and a strong vocal exits later without gain overshoot`() {
-        val levels = TrackAudioLevels(0, 500, List(193) { -8.0 })
-        val full = TrackBarLevels(1, List(48) { 0 }, List(48) { 0 })
-        val from = grid(500, true).copy(audioLevels = levels, barLevels = full)
-        val to = grid(500, false).copy(audioLevels = levels, barLevels = full.copy(lowDb = List(48) { -24 }))
-        val window = FadeWindow(88_000, 8_000)
-        val plan = BeatMixPlan(duration, 8_000, 0, duration, 1.0, exitSection = "chorus",
-            overlapMs = 8_000, bars = 4, outgoingBeatPeriodMs = 500.0)
-        fun predict(track: TrackStructure, mix: BeatMixPlan = plan) = TransitionEnergy.predict(from, track, mix, window)
-        assertNull(predict(to.copy(barLevels = full.copy(lowDb = emptyList()))))
-        assertNull(predict(to.copy(audioLevels = null)))
-        val marked = assertNotNull(predict(to, plan.copy(bassHandoffMs = 92_000)))
-        assertTrue(!marked.lateVocal && marked.points.all { it.keepIn == 0f && it.keepOut == 0f })
-        val energy = assertNotNull(predict(to))
-        assertTrue(energy.lateVocal)
-        assertEquals(1f, energy.at(0.5f).keepOut)
-        val envelope = FadeEnvelope(8_000, true, plan.copy(energy = energy), 88_000, false)
-        assertTrue(envelope.lateVocalExit)
-        assertTrue(!FadeEnvelope(8_000, true, plan.copy(energy = energy), 88_000, true).lateVocalExit)
-        assertTrue(!FadeEnvelope(6_000, true, plan.copy(energy = energy), 90_000, false).lateVocalExit)
-        assertNull(predict(to.copy(audioLevels = levels.copy(momentaryLufs = listOf(-8.0)))))
-        assertTrue(envelope.levels(0.5f, 4_000.0).outgoing > 0.9f)
-        for (i in 0..800) {
-            val (a, b, low) = envelope.levels(i / 800f, i * 10.0)
-            assertTrue(a in 0f..1f && b in 0f..1f)
-            assertTrue(low != null && low.first in 0f..1f && low.second in 0f..1f)
+    fun `mid cuts follow both decks and are stronger under a dense chorus`() {
+        val levels = TrackBarLevels(1, List(48) { 0 }, List(48) { 0 })
+        val a = grid(500, true).copy(barLevels = levels)
+        val b = grid(500, false).copy(barLevels = levels)
+        fun cut(incoming: TrackStructure) = FadeEnvelope(12_000, true, null, 84_000, false, a, incoming)
+            .levels(0.5f, 6_000.0).midCutDb
+        assertEquals(0f, cut(b.copy(barLevels = null)))
+        assertEquals(0f, cut(b.copy(barLevels = levels.copy(midDb = List(48) { -30 }))))
+        val chorus = b.copy(sections = listOf(TrackSection(0, 12_000, "chorus")))
+        assertTrue(cut(b) > 0 && cut(chorus) > cut(b) && cut(chorus) <= 4.5f)
+    }
+
+    @Test
+    fun `Camelot wraps at twelve and respects the mode and enharmonic keys`() {
+        fun key(note: String, scale: String = "major") = AudioMuseFeatures(key = note, scale = scale)
+        assertEquals(Harmony.Same, harmony(key("Db"), key("C♯")))
+        assertEquals(Harmony.Relative, harmony(key("C"), key("A", "minor")))
+        assertEquals(Harmony.Neighbor, harmony(key("E"), key("B")))
+        assertEquals(Harmony.Clash, harmony(key("C"), key("Gb")))
+        assertEquals(Harmony.Unknown, harmony(key("C"), key("?")))
+        val a = grid(500, true, 32_000).copy(audioMuse = key("C"))
+        fun overlap(note: String) = choose(a, grid(500, false, 32_000).copy(audioMuse = key(note))).mix?.overlapMs
+        assertEquals(16_000L, overlap("C"))
+        assertEquals(8_000L, overlap("Gb"))
+    }
+
+    @Test
+    fun `Quick Mix needs a complete four beat bar and yields to a longer phrase`() {
+        val a = grid(500, true, 2_000)
+        val b = grid(500, false, 2_000)
+        val plan = assertNotNull(choose(a, b).mix)
+        assertEquals(1, plan.bars)
+        assertEquals(94_000L, plan.launchMs())
+        assertEquals(2_000L, plan.overlapMs)
+        assertNull(choose(a, b.copy(beatsMs = b.beatsMs!! - 500L)).mix)
+        assertNull(StructureMix.plan(a, b, duration, duration, 94_001).mix)
+        assertEquals(2, choose(grid(500, true, 4_000), grid(500, false, 4_000)).mix?.bars)
+    }
+
+    @Test
+    fun `loudness compensation is bounded and returns to unity at both ends`() {
+        val solo = -16.0
+        fun levels(db: Double) = TrackAudioLevels(0, 500, List(21) { if (it in 6..14) db else solo })
+        fun fade(db: Double, auto: Boolean = true, to: TrackAudioLevels? = levels(db)) =
+            FadeEnvelope(4_000, auto, null, 3_000, false, TrackStructure(audioLevels = levels(db)), TrackStructure(audioLevels = to), 3_000)
+        fun gain(fade: FadeEnvelope) = fade.levels(0.5f, 2_000.0).incoming
+        val flat = gain(fade(solo))
+        assertTrue(gain(fade(-24.0)) / flat in 1.1f..1.259f)
+        assertTrue(gain(fade(-8.0)) / flat in 0.794f..0.9f)
+        assertEquals(flat, gain(fade(-8.0, auto = false)))
+        assertEquals(flat, gain(fade(-8.0, to = null)))
+        assertEquals(flat, gain(fade(-8.0, to = levels(Double.NaN))))
+        val quiet = fade(-24.0)
+        assertEquals(1f, quiet.levels(0f, 0.0).outgoing)
+        assertEquals(1f, quiet.levels(1f, 4_000.0).incoming)
+        for (i in 0..100) {
+            val frame = quiet.levels(i / 100f, i * 40.0)
+            assertTrue(frame.incoming in 0f..1f && frame.outgoing in 0f..1f)
         }
-        assertEquals(1f, envelope.levels(0f, 0.0).outgoing)
-        assertEquals(1f, envelope.levels(1f, 8_000.0).incoming)
     }
 
     @Test
-    fun `different grid densities match actual attacks without doubling audio speed`() {
-        for ((a, b) in listOf(300L to 624L, 600L to 312L)) {
-            val result = choose(grid(a, true) { if (a == 300L && it % 2 == 1) null else 0L },
-                grid(b, false) { if (b == 312L && it % 2 == 1) null else 26L })
+    fun `80 and 160 BPM work in both directions without measured attacks`() {
+        for ((a, b) in listOf(750L to 375L, 375L to 750L)) {
+            val result = choose(grid(a, true), grid(b, false))
             val plan = assertNotNull(result.mix, result.detail)
-            assertEquals(1.04, plan.tempoRatio, 0.00001)
-            assertEquals(600.0, plan.outgoingBeatPeriodMs)
-            assertEquals(26L, plan.phaseAdvanceMs)
-            assertTrue("p95 25 -> 0ms" in result.detail)
-            assertTrue((if (a == 300L) "pulse 2:1" else "pulse 1:2") in result.detail)
-            for (step in 0..10) {
-                val incoming = MixTempo.incomingRate(plan.tempoRatio, step / 10f)
-                assertTrue(incoming in 0.9f..1.1f)
-                assertTrue(MixTempo.outgoingRate(plan.tempoRatio, incoming) in 0.9f..1.1f)
-            }
+            assertEquals(if (a > b) Pulse.DoubleIn else Pulse.DoubleOut, result.pulse)
+            assertEquals(1.0, plan.tempoRatio)
+            assertEquals(750.0, plan.outgoingBeatPeriodMs)
+            assertEquals(84_000L, plan.launchMs())
+            assertEquals(12_000L, plan.cueAt(duration))
+            assertEquals(0L, plan.phaseAdvanceMs)
         }
     }
 
     @Test
-    fun `folding requires consistent measured hits and complete fast bars`() {
-        val outgoing = grid(600, true)
-        val fast = grid(300, false)
-        val broken = fast.downbeatsMs!!.mapIndexed { i, t -> if (i % 2 == 1) t + 300 else t }
-        for (incoming in listOf(fast.copy(beatOffsetsMs = null), grid(300, false) { if (it == 0) 0L else null },
-            grid(300, false) { if (it % 4 == 0) -40L else 60L }, fast.copy(downbeatsMs = broken))) {
-            val plan = choose(outgoing, incoming)
-            assertNull(plan.mix, plan.detail)
-            assertTrue("best: native" in plan.detail)
-        }
+    fun `phase correction uses only matching beats while broken bars and unstable attacks are rejected`() {
+        val a = grid(750, true).copy(beatOffsetsMs = List(129) { 0L })
+        val fast = grid(390, false, 12_480)
+        val b = fast.copy(beatOffsetsMs = List(247) { if (it % 2 == 0) 26L else -55L })
+        val plan = assertNotNull(choose(a, b).mix)
+        assertEquals(1.04, plan.tempoRatio, 0.00001)
+        assertEquals(26L, plan.phaseAdvanceMs)
+        val broken = b.downbeatsMs!!.mapIndexed { i, t -> if (i % 2 == 1) t + 390 else t }
+        assertNull(choose(a, b.copy(downbeatsMs = broken)).mix)
+        assertNull(choose(a, b.copy(beatOffsetsMs = List(247) { if (it % 4 == 0) -40L else 60L })).mix)
     }
 
     @Test
-    fun `a median attack shift that worsens p95 is discarded`() {
-        val from = grid(500, true)
-        val to = grid(500, false) { if (it == 4 || it == 8) -30L else 25L }
-        val check = assertNotNull(alignPulse(from, to, 40, 0, 8, Pulse.Normal, 1.0))
-        assertEquals(30.0, check.beforeMs)
-        assertEquals(0L, check.advanceMs)
-        assertEquals(check.beforeMs, check.afterMs)
-        val early = grid(500, false) { -30L }
-        assertEquals(0L, assertNotNull(alignPulse(from, early, 40, 0, 8, Pulse.Normal, 1.0)).advanceMs)
+    fun `folding maps a marked bass entry to the shared downbeat and respects vocal sections`() {
+        val a = grid(750, true)
+        val b = grid(375, false).copy(bassEntries = TrackBassEntries(2, listOf(9_000)))
+        assertEquals(93_000L, assertNotNull(choose(a, b).mix).bassHandoffMs)
+        val singing = listOf(TrackSection(0, duration, "chorus"))
+        assertNull(choose(a.copy(sections = singing), b.copy(sections = singing)).mix)
     }
 
     @Test
-    fun `the synthetic probe retains its phrase and ignores weak attacks at the edges`() {
-        val from = grid(500, true).copy(durationMs = 52_000, sections = listOf(TrackSection(36_000, 52_000, "outro")))
-        val to = grid(480, false) { if (it == 4 || it == 5 || it == 35) 80L else 0L }.copy(
-            durationMs = 50_000, sections = listOf(TrackSection(1_920, 17_280, "intro"), TrackSection(17_280, 50_000, "verse")),
-            bassEntries = TrackBassEntries(1, listOf(11_520)))
-        val result = choose(from, to)
-        val plan = assertNotNull(result.mix, result.detail)
-        assertEquals(36_000L, plan.launchMs())
-        assertEquals(52_000L, plan.outgoingBeatMs)
-        assertEquals(1_920L, plan.incomingStartMs)
-        assertEquals(0.96, plan.tempoRatio)
-        assertEquals(46_000L, plan.bassHandoffMs)
-        assertTrue("29 paired attacks" in result.detail)
-        assertTrue("p95 0 -> 0ms" in result.detail)
-    }
-
-    @Test
-    fun `a fade at native speed can beat a valid but wasteful phrase`() {
-        val outgoing = grid(500, true).copy(sections = listOf(TrackSection(72_000, 82_000, "outro")))
-        val incoming = grid(500, false)
-        assertNotNull(StructureMix.plan(outgoing, incoming, duration, duration, 0).mix)
-        val chosen = choose(outgoing, incoming)
-        assertNull(chosen.mix, chosen.detail)
-        assertTrue("best: native" in chosen.detail && "second: 4 bars" in chosen.detail, chosen.detail)
-        val window = assertNotNull(chosen.window)
-        assertEquals(duration, window.startMs + window.fadeMs)
-        assertTrue(window.cueMs in 0L..160L) // the native fade can align attacks near the crossover
-    }
-
-    @Test
-    fun `two bars with clean attacks beat longer compatible phrases with drift`() {
-        val outgoing = grid(500, true) { if (it * 500L >= 92_000) 0L else if (it % 2 == 0) -60L else 60L }
-        val result = choose(outgoing, grid(500, false))
-        val mix = assertNotNull(result.mix, result.detail)
-        assertEquals(2, mix.bars, result.detail)
-        assertEquals(92_000L, mix.launchMs())
-        assertTrue("second:" in result.detail && "timing=" in result.detail)
-    }
-
-    private data class TrialGrid(val title: String, val artist: String, val durationMs: Long,
-                                 val intro: List<Long>, val outro: List<Long>) {
-        fun metadata() = RecordingMetadata(title, artist, null, (durationMs / 1000.0).roundToInt(), null, null)
-    }
-
-    @Test
-    fun `every local tempo fit respects the rate limit and improves or preserves worst drift`() {
-        val grids = checkNotNull(javaClass.getResourceAsStream("/automix-trial.json")).bufferedReader().use {
-            Gson().fromJson(it, Array<TrialGrid>::class.java)
-        }
-        var evaluated = 0
-        var improved = 0
-        var eligible = 0
-        for (from in grids) for (to in grids) {
-            if (from === to) continue
-            val fade = checkNotNull(AutoMixPlanner.standardFade(from.durationMs, to.durationMs))
-            val candidates = LocalBeatGrid.candidates(from.metadata(), to.metadata(), from.durationMs, fade)
-            if (candidates.isNotEmpty()) eligible++
-            for ((plan, error) in candidates) {
-                val out = from.outro.filter { it in plan.outgoingBeatMs until from.durationMs }
-                val intro = to.intro.dropWhile { it < plan.incomingBeatMs }.take(out.size)
-                val baseline = (intro.last() - intro.first()).toDouble() / (out.last() - out.first())
-                fun worst(rate: Double) = out.indices.maxOf { i ->
-                    abs((intro[i] - intro.first()) / rate - (out[i] - out.first()))
-                }
-                assertTrue(plan.tempoRatio in MixTempo.supportedTempoRatios)
-                assertEquals(worst(plan.tempoRatio), error, 1e-6)
-                assertTrue(error <= 65 && error <= worst(baseline) + 1e-6)
-                if (error < worst(baseline) - 1e-6) improved++
-                evaluated++
-            }
-        }
-        assertTrue(improved > 0)
-        println("${grids.size * (grids.size - 1)} ordered pairs, $eligible eligible, $improved of $evaluated local fits improved")
-    }
-
-    @Test
-    fun `a short dip between eighths and an abrupt jump affect the cached level score`() {
-        fun score(vararg changes: Double): Double {
-            fun levels(start: Long) = TrackAudioLevels(start, 500, List(36) {
-                -15.0 + (changes.getOrNull(it - 2) ?: 0.0)
-            })
-            return StructureMix.score(grid(500, true).copy(audioLevels = levels(79_500)),
-                grid(500, false).copy(audioLevels = levels(-500)), duration, FadeWindow(80_000, 16_000), null).levels
-        }
-        assertEquals(0.0, score())
-        assertTrue(score(-9.0) > 0)
-        assertTrue(score(-4.0, 4.0) > score(-4.0, -4.0))
-    }
-
-    @Test
-    fun `the tempo penalty increases above five percent and with faster ramps`() {
-        fun cost(rate: Double) = tempoChangeCost(rate, 8_000)
-        assertEquals(0.0, cost(1.0))
-        assertTrue(cost(1.08) - cost(1.06) > cost(1.04) - cost(1.02))
-        assertTrue(cost(0.92) - cost(0.94) > cost(0.96) - cost(0.98))
-        assertTrue(tempoChangeCost(1.08, 2_000) > cost(1.08))
-    }
-
-    @Test
-    fun `a measured drop after a chorus leaves the last line in front until the pickup`() {
-        val active = List(48) { 0 }
-        val full = TrackBarLevels(1, active, active)
-        val from = grid(500, true).copy(sections = listOf(TrackSection(88_000, duration, "chorus")), barLevels = full)
-        val to = grid(500, false).copy(sections = listOf(TrackSection(0, 8_000, "intro")),
-            barLevels = full.copy(lowDb = List(48) { if (it < 4) -18 else 0 }),
-            bassEntries = TrackBassEntries(2, listOf(8_000)))
-        val decision = choose(from, to)
-        val plan = assertNotNull(decision.mix, decision.detail)
-        assertEquals(4, plan.bars)
-        assertEquals(duration, plan.bassHandoffMs, decision.detail)
-        val envelope = FadeEnvelope(8_000, true, plan, 88_000, false)
-        fun at(ms: Long) = envelope.levels(envelope.progressAt(ms), ms.toDouble())
-        assertTrue(at(6_000).incoming < 0.15f)
-        assertTrue(at(6_000).outgoing > 0.98f)
-        assertEquals(0f to 1f, at(7_500).bass)
-        assertTrue(at(7_750).outgoing > 0.9f && at(7_750).incoming in 0.5f..0.6f)
-        assertEquals(1f, at(8_000).incoming)
-        assertEquals(0f, at(8_000).outgoing)
-
-        fun words(start: Int) = assertNotNull(VocalTiming.from(duration, "main", true, 0,
-            listOf(start), listOf(VocalTiming.Cue(0, start, start + 250))))
-        fun noPickup(a: TrackStructure, b: TrackStructure) {
-            val result = choose(a, b)
-            assertTrue(result.mix?.bassHandoffMs != duration, result.detail)
-        }
-        noPickup(from.copy(barLevels = null), to)
-        noPickup(from.copy(beatOffsetsMs = null), to)
-        noPickup(from.copy(vocalTiming = words(95_700)), to)
-        noPickup(from, to.copy(vocalTiming = words(500)))
-        noPickup(from, to.copy(barLevels = full))
-        noPickup(from, to.copy(barLevels = full.copy(lowDb = List(48) { -18 })))
-    }
-
-    @Test
-    fun `the deck faders and EQ share a single bass power budget at the crossover`() {
-        val local = BeatMixPlan(90_000, 0, 0, duration, 1.0, outgoingBeatPeriodMs = 500.0)
-        val phrase = local.copy(overlapMs = 6_000, outgoingBeatMs = duration, incomingBeatMs = 6_000)
-        for (plan in listOf(local, phrase, phrase.copy(inferredBass = true, bassHandoffMs = 92_000))) {
-            val envelope = FadeEnvelope(6_000, true, plan, 90_000, false)
-            if (plan === local) assertEquals(6_000.0, envelope.bassWidthMs)
-            for (ms in 0L..6_000L step 10) {
-                val levels = envelope.levels(envelope.progressAt(ms), ms.toDouble())
-                val (incoming, outgoing) = assertNotNull(levels.bass)
-                assertTrue(incoming in 0f..1f && outgoing in 0f..1f)
-                val a = incoming * levels.incoming
-                val b = outgoing * levels.outgoing
-                val power = a * a + b * b
-                assertTrue(power in 0.6f..1.001f, "power=$power at $ms")
-                if (ms == (plan.bassHandoffMs ?: 93_000) - 90_000) assertEquals(1f, power, 0.001f)
-            }
-        }
-    }
-
-    @Test
-    fun `bar levels move bass in either direction and keep the gradual midpoint on ties`() {
+    fun `bar levels shift only the bass when no marker is available`() {
         val active = List(48) { 0 }
         val flat = TrackBarLevels(1, active, active)
-        val outgoing = grid(500, true).copy(sections = listOf(TrackSection(80_000, duration, "outro")), barLevels = flat)
-        val incoming = grid(500, false).copy(sections = listOf(TrackSection(0, 16_000, "intro"),
-            TrackSection(16_000, duration, "verse")), barLevels = flat)
-        assertNull(assertNotNull(choose(outgoing, incoming).mix).bassHandoffMs)
-        for (bar in listOf(2, 6)) {
-            val a = outgoing.copy(barLevels = flat.copy(lowDb = List(48) { if (it < 40 + bar) 0 else -50 }))
-            val b = incoming.copy(barLevels = flat.copy(lowDb = List(48) { if (it < bar) -50 else 0 }),
-                bassEntries = TrackBassEntries(2, listOf(32_000)))
-            val result = choose(a, b)
-            val plan = assertNotNull(result.mix, result.detail)
-            assertEquals(80_000L + bar * 2_000, plan.bassHandoffMs, result.detail)
+        val a = grid(500, true, 16_000).copy(barLevels = flat)
+        val b = grid(500, false, 16_000).copy(barLevels = flat)
+        val original = assertNotNull(choose(a, b).mix)
+        assertNull(original.bassHandoffMs)
+        for (bar in listOf(2, 5, 6)) {
+            val out = a.copy(barLevels = flat.copy(lowDb = List(48) { if (it < 40 + bar) 0 else -50 }))
+            val incoming = b.copy(barLevels = flat.copy(lowDb = List(48) { if (it < bar) -50 else 0 }))
+            val plan = assertNotNull(choose(out, incoming).mix)
             assertTrue(plan.inferredBass)
+            assertEquals(80_000L + bar * 2_000, plan.bassHandoffMs)
+            assertEquals(original, plan.copy(bassHandoffMs = null, inferredBass = false))
             val envelope = FadeEnvelope(16_000, true, plan, 80_000, false)
+            val baseline = FadeEnvelope(16_000, true, original, 80_000, false)
             assertEquals(2_000.0, envelope.bassWidthMs)
-            assertEquals(bar * 2_000.0, envelope.bassCenterMs)
-            val marked = assertNotNull(choose(a, b.copy(bassEntries = TrackBassEntries(2, listOf(8_000)))).mix)
+            for (elapsed in 0L..16_000 step 250) {
+                fun levels(e: FadeEnvelope) = e.levels(e.progressAt(elapsed), elapsed.toDouble()).copy(bass = null)
+                assertEquals(levels(baseline), levels(envelope))
+            }
+            val marked = assertNotNull(choose(out, incoming.copy(bassEntries = TrackBassEntries(2, listOf(8_000)))).mix)
+            assertFalse(marked.inferredBass)
             assertEquals(88_000L, marked.bassHandoffMs)
+            assertNull(assertNotNull(choose(out.copy(barLevels = null), incoming).mix).bassHandoffMs)
         }
     }
 }

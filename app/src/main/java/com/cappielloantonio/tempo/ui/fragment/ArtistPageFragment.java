@@ -202,7 +202,13 @@ public class ArtistPageFragment extends Fragment implements ClickCallback {
         SkeletonView.startLoading(bind.artistPageTopSongsSector, bind.topSongsSkeleton, bind.mostStreamedSongRecyclerView);
         artistPageViewModel.getArtistTopSongList().observe(getViewLifecycleOwner(), songs -> {
             if (bind == null) return;
-            SkeletonView.finishLoading(bind.artistPageTopSongsSector, bind.topSongsSkeleton, bind.mostStreamedSongRecyclerView, songs != null && !songs.isEmpty());
+            boolean hasTop = songs != null && !songs.isEmpty();
+            SkeletonView.finishLoading(bind.artistPageTopSongsSector, bind.topSongsSkeleton, bind.mostStreamedSongRecyclerView, hasTop);
+            // Some servers have a discography but no popularity ranking.
+            if (!hasTop && !artistPageViewModel.isCollaborationsOnly()) {
+                bind.popularTracksTitle.setText(R.string.search_title_song);
+                bind.artistPageTopSongsSector.setVisibility(View.VISIBLE);
+            }
 
             if (songs != null) {
                 if (!artistPageViewModel.isCollaborationsOnly()) bind.artistPageShuffleButton.setEnabled(!songs.isEmpty());

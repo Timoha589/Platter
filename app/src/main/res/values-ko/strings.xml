@@ -41,7 +41,8 @@
     <string name="artist_page_title_album_section">앨범</string>
     <string name="artist_page_title_biography_more_button">더 보기</string>
     <string name="artist_page_title_biography_section">약력</string>
-    <string name="artist_page_title_most_streamed_song_section">가장 많이 스트리밍한 음악</string>
+    <string name="artist_page_title_most_streamed_song_section">인기곡</string>
+    <string name="artist_page_show_all_tracks">모두 보기</string>
     <string name="artist_page_title_most_streamed_song_see_all_button">모두 보기</string>
     <string name="battery_optimization_negative_button">무시</string>
     <string name="battery_optimization_neutral_button">다시 묻지 않기</string>
@@ -160,6 +161,7 @@
     <string name="playlist_chooser_dialog_negative_button">취소</string>
     <string name="playlist_chooser_dialog_neutral_button">생성</string>
     <string name="playlist_chooser_dialog_title">플레이리스트 추가</string>
+    <string name="playlist_already_contains_track">이미 플레이리스트에 있음</string>
     <plurals name="playlist_counted_tracks">
         <item quantity="other">%1$d 트랙 •  %2$s</item>
     </plurals>
@@ -317,7 +319,7 @@
     <string name="song_list_page_recently_added">최근 추가한 트랙</string>
     <string name="song_list_page_recently_played">최근 재생한 트랙</string>
     <string name="song_list_page_starred">즐겨찾기한 트랙</string>
-    <string name="song_list_page_top">%1$s\의 top tracks</string>
+    <string name="song_list_page_artist_tracks">%1$s의 모든 곡</string>
     <string name="song_list_page_year">년도 %1$d</string>
     <string name="song_subtitle_formatter">%1$s  •  %2$s  %3$s</string>
     <string name="track_info_album">앨범</string>

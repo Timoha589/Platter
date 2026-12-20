@@ -1,7 +1,6 @@
 package com.platter.automix
 
 import com.google.gson.annotations.SerializedName
-import kotlin.math.roundToInt
 
 internal data class AutoMixResponse(
     @SerializedName("tracks") val tracks: Map<String, TrackStructure>? = null,
@@ -18,7 +17,6 @@ internal data class TrackStructure(
     @SerializedName("beatOffsetsMs") val beatOffsetsMs: List<Long?>? = null,
     @SerializedName("bassEntries") val bassEntries: TrackBassEntries? = null,
     @SerializedName("barLevels") val barLevels: TrackBarLevels? = null,
-    @Transient val vocalTiming: VocalTiming? = null,
 )
 
 /** Band power relative to the track, indexed by the first downbeat of each complete bar. */
@@ -46,13 +44,6 @@ internal data class TrackAudioLevels(
     @SerializedName("firstSoundMs") val firstSoundMs: Long? = null,
     @SerializedName("lastSoundMs") val lastSoundMs: Long? = null,
 )
-
-internal fun TrackAudioLevels.at(ms: Long): Double? {
-    val samples = momentaryLufs?.takeIf { it.isNotEmpty() } ?: return null
-    if (stepMs <= 0) return null
-    val index = ((ms - startMs).toDouble() / stepMs).roundToInt().coerceIn(samples.indices)
-    return samples[index].takeIf { it.isFinite() }
-}
 
 internal data class AudioMuseFeatures(
     @SerializedName("tempoBpm") val tempoBpm: Double? = null,

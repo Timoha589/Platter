@@ -3,9 +3,11 @@ package com.platter.desktop
 import com.google.gson.Gson
 import com.platter.automix.AutoMixPlanner
 import com.platter.automix.FadeEnvelope
+import com.platter.automix.FadeWindow
 import com.platter.automix.MixTempo
 import com.platter.automix.StructureMix
 import com.platter.automix.TrackStructure
+import com.platter.automix.matchingDuration
 import com.platter.desktop.player.EqSettings
 import com.platter.search.RecordingMetadata
 import java.nio.file.Files
@@ -65,20 +67,19 @@ fun main(args: Array<String>) {
 
 private fun snapshot(split: String, a: TrialTrack, b: TrialTrack, fixture: Fixture? = null): Map<String, Any?> {
     val standard = checkNotNull(AutoMixPlanner.standardFade(a.ms, b.ms))
-    if (split == "native") {
-        val fallback = AutoMixPlanner.shapedFade(fixture?.outgoing, fixture?.incoming, a.ms, b.ms, standard,
-            AutoMixPlanner.PLAN_LEAD_MS)
-        return export(split, a, b, StructureMix.Selection(null, "native", fallback))
-    }
-    val decision = AutoMixPlanner.beatMix(a.metadata(), b.metadata(), a.ms, standard,
-        fixture?.outgoing, fixture?.incoming, (fixture?.positionMs ?: 0L) + AutoMixPlanner.PLAN_LEAD_MS)
-    return export(split, a, b, decision)
-}
-
-private fun export(split: String, a: TrialTrack, b: TrialTrack, decision: StructureMix.Selection): Map<String, Any?> {
-    val window = checkNotNull(decision.window)
+    val earliestMs = (fixture?.positionMs ?: 0L) + AutoMixPlanner.PLAN_LEAD_MS
+    val decision = if (split == "native") StructureMix.Selection(null, "native")
+        else AutoMixPlanner.beatMix(a.metadata(), b.metadata(), a.ms, standard,
+            fixture?.outgoing, fixture?.incoming, earliestMs)
     val mix = decision.mix
-    val envelope = FadeEnvelope(window.fadeMs, true, mix, window.startMs, false, window.vocalOverlap, window.releaseMs)
+    val window = if (mix != null) {
+        val start = mix.launchMs()
+        FadeWindow(start, mix.fadeDurationMs(start, a.ms, standard.fadeMs), mix.incomingStartMs, mix.incomingDurationMs)
+    } else {
+        AutoMixPlanner.shapedFade(fixture?.outgoing, fixture?.incoming, a.ms, b.ms, standard, earliestMs)
+    }
+    val envelope = FadeEnvelope(window.fadeMs, true, mix, window.startMs, false,
+        fixture?.outgoing.matchingDuration(a.ms), fixture?.incoming.matchingDuration(b.ms), window.cueMs)
     val eq = EqSettings()
     val frames = (0L until window.fadeMs step 20L).toList() + window.fadeMs
     val curve = frames.map { t ->
@@ -87,7 +88,7 @@ private fun export(split: String, a: TrialTrack, b: TrialTrack, decision: Struct
         val ratio = mix?.tempoRatio ?: 1.0
         val rate = MixTempo.incomingRate(ratio, progress)
         listOf(t, MixTempo.outgoingRate(ratio, rate), rate, levels.outgoing, levels.incoming) +
-            eq.transitionGains(levels.bass?.second ?: 1f, levels.highCut, levels.bass != null).toList() +
+            eq.transitionGains(levels.bass?.second ?: 1f, levels.highCut, levels.midCutDb).toList() +
             eq.transitionGains(levels.bass?.first ?: 1f).toList()
     }
     // Include the speed ramps outside the overlap, in wall-clock milliseconds.

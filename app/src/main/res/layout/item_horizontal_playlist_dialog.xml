@@ -29,7 +29,7 @@
         android:paddingEnd="12dp"
         android:singleLine="true"
         app:layout_constraintBottom_toTopOf="@+id/playlist_dialog_count_text_view"
-        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintEnd_toStartOf="@id/playlist_dialog_check"
         app:layout_constraintStart_toEndOf="@+id/playlist_dialog_cover_image_view"
         app:layout_constraintTop_toTopOf="@+id/playlist_dialog_cover_image_view"
         app:layout_constraintVertical_chainStyle="packed" />
@@ -44,7 +44,19 @@
         android:paddingEnd="12dp"
         android:singleLine="true"
         app:layout_constraintBottom_toBottomOf="@+id/playlist_dialog_cover_image_view"
-        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintEnd_toStartOf="@id/playlist_dialog_check"
         app:layout_constraintStart_toEndOf="@+id/playlist_dialog_cover_image_view"
         app:layout_constraintTop_toBottomOf="@+id/playlist_dialog_title_text_view" />
+
+    <ImageView
+        android:id="@+id/playlist_dialog_check"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:contentDescription="@string/playlist_already_contains_track"
+        android:src="@drawable/ic_done"
+        android:visibility="invisible"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:tint="@color/spotify_green" />
 </androidx.constraintlayout.widget.ConstraintLayout>

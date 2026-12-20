@@ -17,11 +17,13 @@ internal data class BeatMixPlan(
     val outgoingBeatPeriodMs: Double? = null,
     val bassHandoffMs: Long? = null,
     val inferredBass: Boolean = false,
-    val timedVocalExit: Boolean = false,
-    val energy: TransitionEnergy? = null,
+    val dropMix: Boolean = false,
 ) {
-    val outgoingVocal get() = timedVocalExit || StructureMix.isVocal(exitSection)
     val initialOutgoingRate: Float get() = MixTempo.initialOutgoingRate(tempoRatio)
+
+    // For a one-bar plan, leave at least two thirds of a short bar after decoder startup.
+    val minimumOverlapMs: Long get() = if (bars == 1 && overlapMs != null)
+        AutoMixPlanner.minimumPlayableCrossfadeMs(overlapMs) else AutoMixPlanner.MIN_FADE_MS
 
     fun launchMs(cue: Long = incomingStartMs) =
         outgoingBeatMs - ((incomingBeatMs - cue) / tempoRatio).roundToLong()
@@ -41,7 +43,8 @@ internal data class BeatMixPlan(
     fun bassCenterMs(startMs: Long, fadeMs: Long, forceMidpoint: Boolean): Double? {
         val period = outgoingBeatPeriodMs ?: return null
         val center = bassHandoffMs?.minus(startMs)?.toDouble() ?: return null
-        return center.takeIf { !forceMidpoint && it >= period && it <= fadeMs - period }
+        val margin = if (inferredBass) minOf(2 * period, fadeMs / 4.0) else period
+        return center.takeIf { !forceMidpoint && it >= margin && it <= fadeMs - margin }
     }
 
     fun bassEndsOverlap(startMs: Long, fadeMs: Long, forceMidpoint: Boolean): Boolean =
@@ -53,7 +56,7 @@ internal object MixTempo {
     const val TEMPO_STEP = 0.0005f
     const val RATE_TOLERANCE = 0.005f
     const val RAMP_LEAD_MS = 2_000L
-    const val SETTLE_LEAD_MS = 400L
+    private const val SETTLE_LEAD_MS = 400L
     private const val MIN_RATE = 0.90
     private const val MAX_RATE = 1.10
     private val trackRates = MIN_RATE..MAX_RATE

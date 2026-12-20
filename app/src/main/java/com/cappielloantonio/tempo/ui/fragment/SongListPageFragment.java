@@ -81,7 +81,7 @@ public class SongListPageFragment extends Fragment implements ClickCallback {
 
         bind = FragmentSongListPageBinding.inflate(inflater, container, false);
         View view = bind.getRoot();
-        songListPageViewModel = new ViewModelProvider(requireActivity()).get(SongListPageViewModel.class);
+        songListPageViewModel = new ViewModelProvider(this).get(SongListPageViewModel.class);
 
         init();
         initAppBar();
@@ -133,8 +133,8 @@ public class SongListPageFragment extends Fragment implements ClickCallback {
         } else if (requireArguments().getString(Constants.MEDIA_BY_ARTIST) != null) {
             songListPageViewModel.title = Constants.MEDIA_BY_ARTIST;
             songListPageViewModel.artist = requireArguments().getParcelable(Constants.ARTIST_OBJECT);
-            songListPageViewModel.toolbarTitle = getString(R.string.song_list_page_top, songListPageViewModel.artist.getName());
-            bind.pageTitleLabel.setText(getString(R.string.song_list_page_top, songListPageViewModel.artist.getName()));
+            songListPageViewModel.toolbarTitle = getString(R.string.song_list_page_artist_tracks, songListPageViewModel.artist.getName());
+            bind.pageTitleLabel.setText(songListPageViewModel.toolbarTitle);
         } else if (requireArguments().getString(Constants.MEDIA_COLLABORATIONS) != null) {
             songListPageViewModel.title = Constants.MEDIA_COLLABORATIONS;
             songListPageViewModel.artist = requireArguments().getParcelable(Constants.ARTIST_OBJECT);
@@ -203,7 +203,7 @@ public class SongListPageFragment extends Fragment implements ClickCallback {
         actionsAdapter = new PageActionsAdapter(v -> play(false), v -> play(true));
         actionsAdapter.setEnabled(false);
 
-        songHorizontalAdapter = new SongHorizontalAdapter(this, true, false, null);
+        songHorizontalAdapter = new SongHorizontalAdapter(this, true, Constants.MEDIA_BY_ARTIST.equals(songListPageViewModel.title), null);
         SkeletonAdapter skeleton = new SkeletonAdapter(R.layout.skeleton_item_row, 10);
         bind.songListRecyclerView.setAdapter(new ConcatAdapter(
                 new ConcatAdapter.Config.Builder().setIsolateViewTypes(true).build(),
@@ -216,8 +216,12 @@ public class SongListPageFragment extends Fragment implements ClickCallback {
             if (bind == null) return;
             skeleton.hide();
 
-            /* null is a failed request, not an empty library - leave the page as it stands */
-            if (songs == null) return;
+            if (songs == null) {
+                if (Constants.MEDIA_BY_ARTIST.equals(songListPageViewModel.title)) {
+                    bind.pageCaptionLabel.setText(R.string.artist_error_retrieving_tracks);
+                }
+                return;
+            }
 
             this.songs = songs;
 

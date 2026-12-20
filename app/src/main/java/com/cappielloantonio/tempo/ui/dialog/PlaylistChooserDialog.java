@@ -32,7 +32,9 @@ public class PlaylistChooserDialog extends DialogFragment implements ClickCallba
     public Dialog onCreateDialog(Bundle savedInstanceState) {
         bind = DialogPlaylistChooserBinding.inflate(getLayoutInflater());
 
-        playlistChooserViewModel = new ViewModelProvider(requireActivity()).get(PlaylistChooserViewModel.class);
+        playlistChooserViewModel = new ViewModelProvider(this).get(PlaylistChooserViewModel.class);
+        setSongInfo();
+        initPlaylistView();
 
         return new MaterialAlertDialogBuilder(getActivity())
                 .setView(bind.getRoot())
@@ -52,8 +54,6 @@ public class PlaylistChooserDialog extends DialogFragment implements ClickCallba
     public void onStart() {
         super.onStart();
 
-        initPlaylistView();
-        setSongInfo();
         setButtonAction();
     }
 
@@ -79,10 +79,10 @@ public class PlaylistChooserDialog extends DialogFragment implements ClickCallba
         bind.playlistDialogRecyclerView.setLayoutManager(new LinearLayoutManager(requireContext()));
         bind.playlistDialogRecyclerView.setHasFixedSize(true);
 
-        playlistDialogHorizontalAdapter = new PlaylistDialogHorizontalAdapter(this);
+        playlistDialogHorizontalAdapter = new PlaylistDialogHorizontalAdapter(this, this, playlistChooserViewModel::containsSong);
         bind.playlistDialogRecyclerView.setAdapter(playlistDialogHorizontalAdapter);
 
-        playlistChooserViewModel.getPlaylistList(requireActivity()).observe(requireActivity(), playlists -> {
+        playlistChooserViewModel.getPlaylistList().observe(this, playlists -> {
             if (playlists != null) {
                 if (!playlists.isEmpty()) {
                     if (bind != null) bind.noPlaylistsCreatedTextView.setVisibility(View.GONE);

@@ -41,7 +41,8 @@
     <string name="artist_page_title_album_section">Álbuns</string>
     <string name="artist_page_title_biography_more_button">Mais</string>
     <string name="artist_page_title_biography_section">Biografia</string>
-    <string name="artist_page_title_most_streamed_song_section">Músicas Mais Tocadas</string>
+    <string name="artist_page_title_most_streamed_song_section">Populares</string>
+    <string name="artist_page_show_all_tracks">Mostrar tudo</string>
     <string name="artist_page_title_most_streamed_song_see_all_button">Ver todos</string>
     <string name="battery_optimization_negative_button">Ignorar</string>
     <string name="battery_optimization_neutral_button">Não perguntar novamente</string>
@@ -159,6 +160,7 @@
     <string name="playlist_chooser_dialog_negative_button">Cancelar</string>
     <string name="playlist_chooser_dialog_neutral_button">Criar</string>
     <string name="playlist_chooser_dialog_title">Adicionar a uma playlist</string>
+    <string name="playlist_already_contains_track">Já está na playlist</string>
     <plurals name="playlist_counted_tracks">
         <item quantity="one">%1$d faixa •  %2$s</item>
         <item quantity="other">%1$d faixas •  %2$s</item>
@@ -318,7 +320,7 @@
     <string name="song_list_page_recently_added">Músicas recém-adicionadas</string>
     <string name="song_list_page_recently_played">Músicas recém-reproduzidas</string>
     <string name="song_list_page_starred">Músicas favoritas</string>
-    <string name="song_list_page_top">Músicas preferidas de %1$s</string>
+    <string name="song_list_page_artist_tracks">Todas as músicas de %1$s</string>
     <string name="song_list_page_year">Ano %1$d</string>
     <string name="song_subtitle_formatter">%1$s  •  %2$s  %3$s</string>
     <string name="track_info_album">Álbum</string>

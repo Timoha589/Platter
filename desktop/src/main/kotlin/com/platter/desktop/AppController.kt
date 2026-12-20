@@ -23,7 +23,6 @@ import com.platter.desktop.api.SearchResult
 import com.platter.desktop.api.Song
 import com.platter.desktop.api.SongLyrics
 import com.platter.desktop.api.TrackStructure
-import com.platter.desktop.api.vocalTiming
 import com.platter.desktop.api.SubsonicClient
 import com.platter.desktop.data.PendingScrobbles
 import com.platter.desktop.data.SavedQueue
@@ -109,6 +108,7 @@ sealed interface Screen {
     data object LikedArtists : Screen
     data class Album(val id: String) : Screen
     data class Artist(val id: String) : Screen
+    data class ArtistTracks(val id: String) : Screen
 
     /** An artist the server has no page for, known only from joint credits: a page of its collaborations. */
     data class Collaborator(val name: String) : Screen
@@ -139,6 +139,7 @@ internal fun Screen.toSaved(): SavedScreen = when (this) {
     Screen.Downloads -> SavedScreen("downloads")
     is Screen.Album -> SavedScreen("album", id = id)
     is Screen.Artist -> SavedScreen("artist", id = id)
+    is Screen.ArtistTracks -> SavedScreen("artist-tracks", id = id)
     is Screen.Collaborator -> SavedScreen("collaborator", title = name)
     is Screen.Playlist -> SavedScreen("playlist", id = id)
     is Screen.Genre -> SavedScreen("genre", title = name)
@@ -158,6 +159,7 @@ internal fun SavedScreen.toScreen(): Screen? = when (kind) {
     "downloads" -> Screen.Downloads
     "album" -> id?.let { Screen.Album(it) }
     "artist" -> id?.let { Screen.Artist(it) }
+    "artist-tracks" -> id?.let { Screen.ArtistTracks(it) }
     "collaborator" -> title?.let { Screen.Collaborator(it) }
     "playlist" -> id?.let { Screen.Playlist(it) }
     "genre" -> title?.let { Screen.Genre(it) }
@@ -2346,24 +2348,10 @@ class AppController(
         }
     }
 
-    private suspend fun timedTrack(source: SubsonicClient, id: String, track: TrackStructure): TrackStructure? {
-        val layer = try {
-            lyricsCache[id]?.layer ?: withTimeoutOrNull(5_000) {
-                source.structuredLyrics(id, requireExtension = true)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null // Lyrics are optional. Keep the structure even if this endpoint failed.
-        }
-        return layer?.vocalTiming(track.durationMs)?.let { track.copy(vocalTiming = it) }
-    }
-
     private suspend fun watchAutoMix(source: SubsonicClient) {
         val analysis = AutoMixSource(source, serverUrl)
         var ready = emptyMap<String, TrackStructure>()
         var pending = emptySet<String>()
-        val lyricsChecked = mutableSetOf<String>()
         player.state.map { it.queue }.distinctUntilChanged().map { queue ->
             val next = queue.after(auto = true)?.takeIf { it != queue.index }
             if (next == null) emptyList() else {
@@ -2374,23 +2362,7 @@ class AppController(
         }.distinctUntilChanged().collectLatest { ids ->
             ready = ready.filterKeys { it in ids }
             pending = pending.intersect(ids.toSet())
-            lyricsChecked.retainAll(ids.toSet())
             player.setStructures(ready)
-            suspend fun addVocals() {
-                val wanted = ids.take(2).filter { it in ready && it !in lyricsChecked }
-                if (wanted.isEmpty()) return
-                val updates = coroutineScope {
-                    wanted.map { id -> async { timedTrack(source, id, ready.getValue(id))?.let { id to it } } }
-                        .awaitAll().filterNotNull()
-                }
-                lyricsChecked.addAll(wanted)
-                if (updates.isNotEmpty()) {
-                    ready = ready + updates
-                    player.setStructures(ready)
-                }
-            }
-            // Never delay the first grid request for a new pair behind the optional lyrics endpoint.
-            if (ids.take(2).all { it in ready }) addVocals()
             while (true) {
                 val missing = ids.filter { it !in ready || it in pending }
                 if (missing.isEmpty()) break
@@ -2402,16 +2374,8 @@ class AppController(
                     delay(30_000)
                     continue
                 }
-                ready = ready + response.tracks.orEmpty().filterKeys { it in missing }.mapValues { (id, track) ->
-                    val previous = ready[id]
-                    if (previous?.durationMs == track.durationMs) track.copy(vocalTiming = previous.vocalTiming)
-                    else {
-                        lyricsChecked.remove(id)
-                        track
-                    }
-                }
+                ready = ready + response.tracks.orEmpty().filterKeys { it in missing }
                 player.setStructures(ready)
-                addVocals()
                 pending = response.pending.orEmpty().filter { it in missing }.toSet()
                 if (pending.isEmpty()) break
                 delay(8_000)

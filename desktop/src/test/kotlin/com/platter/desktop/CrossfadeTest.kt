@@ -230,7 +230,7 @@ class CrossfadePlanTest {
     }
 
     @Test
-    fun `AutoMix only uses complete bars and can keep the intact last bar of a damaged pair`() {
+    fun `AutoMix uses a complete two-bar phrase only when longer phrases fail`() {
         val fade = assertNotNull(Crossfade.plan(queue(song("a"), song("b")), 200_000))
         val beats = (0L..200_000 step 468).toList()
         val grid = TrackStructure(200_000, beats, (0L..200_000 step 1_872).toList())
@@ -241,13 +241,9 @@ class CrossfadePlanTest {
         val short = assertNotNull(choose(from))
         assertEquals(2, short.bars)
         assertEquals(3_744, short.overlapMs)
-        for (broken in listOf(beats - 188_136L, beats.map { if (it == 188_136L) it + 95 else it },
-            beats.map { if (it == 187_200L) it + 80 else it })) {
-            val last = assertNotNull(choose(from.copy(beatsMs = broken)))
-            assertEquals(1, last.bars)
-            assertEquals(189_072L, last.launchMs())
-            assertNull(choose(from.copy(beatsMs = broken - 189_540L)))
-        }
+        assertNull(choose(from.copy(beatsMs = beats - 188_136L)))
+        assertNull(choose(from.copy(beatsMs = beats.map { if (it == 188_136L) it + 95 else it })))
+        assertNull(choose(from.copy(beatsMs = beats.map { if (it == 187_200L) it + 80 else it })))
         val longFrom = from.copy(sections = listOf(TrackSection(168_480, 190_944, "outro")))
         val longTo = to.copy(sections = listOf(TrackSection(0, 22_464, "intro"), TrackSection(22_464, 60_000, "verse")))
         assertTrue(assertNotNull(choose(longFrom, longTo)).bars!! >= 4)
@@ -323,20 +319,6 @@ class CrossfadePlanTest {
     }
 
     @Test
-    fun `a vocal exit leaves the last line in front until the bass handoff`() {
-        val plan = com.platter.automix.BeatMixPlan(116_000, 16_000, 0, 200_000, 1.0,
-            exitSection = "chorus", overlapMs = 16_000, outgoingBeatPeriodMs = 500.0, bassHandoffMs = 108_000)
-        val vocal = FadeEnvelope(16_000, true, plan, 100_000, false)
-        val instrumental = FadeEnvelope(16_000, true, plan.copy(exitSection = "outro"), 100_000, false)
-        fun FadeEnvelope.at(ms: Long) = levels(progressAt(ms), ms.toDouble())
-        assertTrue(vocal.at(2_000).incoming < instrumental.at(2_000).incoming)
-        assertTrue(vocal.at(2_000).outgoing > instrumental.at(2_000).outgoing)
-        assertTrue(vocal.at(2_000).highCut < instrumental.at(2_000).highCut)
-        assertEquals(instrumental.at(8_000), vocal.at(8_000))
-        assertEquals(instrumental.at(12_000), vocal.at(12_000))
-    }
-
-    @Test
     fun `equally aligned phrases prefer audible incoming parts over an empty intro`() {
         val grid = TrackStructure(200_000, (0L..200_000 step 500).toList(), (0L..200_000 step 2_000).toList())
         val active = List(100) { 0 }
@@ -376,9 +358,6 @@ class CrossfadePlanTest {
         assertEquals(238_771L, mix.outgoingBeatMs)
         assertEquals(975L, mix.incomingBeatMs)
         assertTrue(mix.tempoRatio in 1.03..1.04)
-        // The end-to-end tempo alone would miss this interior beat by 32 ms.
-        assertTrue(kotlin.math.abs(mix.phaseErrorMs(242_672L, 5_039.0)) <= 18)
-        assertTrue(kotlin.math.abs(mix.phaseErrorMs(244_367L, 6_757.0)) <= 22)
 
         assertNull(BeatMix.plan(from, duration - 4_000, fade))
         val ghost = song("02", seconds = 205).apply { title = "Ghost"; artist = "Hunter Hunted" }
@@ -386,7 +365,7 @@ class CrossfadePlanTest {
     }
 
     @Test
-    fun `AutoMix prefers the first vocal unless the shorter fade would skip most of the intro`() {
+    fun `AutoMix prefers the first vocal even if it has to skip the start of the intro or shorten the fade`() {
         val fade = assertNotNull(Crossfade.plan(queue(song("a"), song("b")), 200_000))
         val from = TrackStructure(200_000, (0L..200_000 step 500).toList(), (0L..200_000 step 2_000).toList(),
             listOf(TrackSection(100_000, 134_000, "chorus"), TrackSection(134_000, 158_000, "inst"),
@@ -396,8 +375,7 @@ class CrossfadePlanTest {
         fun plan(a: TrackStructure = from, b: TrackStructure = to, earliest: Long = 0) =
             StructureMix.plan(a, b, 200_000, fade, earliest).mix
         val mix = assertNotNull(plan())
-        assertEquals(184_000, mix.launchMs())
-        assertEquals(200_000, mix.outgoingBeatMs)
+        assertEquals(178_000, mix.launchMs())
         assertEquals(16_000, mix.overlapMs)
         assertEquals(4_080, mix.incomingStartMs)
         assertEquals(20_400, mix.incomingBeatMs)
@@ -406,15 +384,14 @@ class CrossfadePlanTest {
         assertEquals(1.02, mix.tempoRatio)
         val drift = from.beatsMs!!.map { if (it == 188_000L) it + 140 else it }
         val alternate = assertNotNull(plan(from.copy(beatsMs = drift)))
-        assertEquals(192_000, alternate.launchMs())
+        assertEquals(178_000, alternate.launchMs())
         assertEquals(8_000, alternate.overlapMs)
-        assertEquals(0, alternate.incomingStartMs)
-        assertEquals(8_160, alternate.incomingBeatMs)
+        assertEquals(12_240, alternate.incomingStartMs)
+        assertEquals(20_400, alternate.incomingBeatMs)
         val introOnly = assertNotNull(plan(b = to.copy(sections = to.sections?.take(1))))
         assertEquals(0, introOnly.incomingStartMs)
         assertEquals("intro", introOnly.section)
-        assertEquals(1, plan(earliest = 198_000)?.bars)
-        assertNull(plan(earliest = 198_001))
+        assertNull(plan(earliest = 198_000))
         assertNull(plan(from.copy(durationMs = 195_000)))
         assertNull(plan(b = to.copy(downbeatsMs = emptyList())))
     }
@@ -448,10 +425,9 @@ class CrossfadePlanTest {
         val long = assertNotNull(plan(200_000))
         assertEquals(184_000L, long.launchMs())
         assertEquals(16_000, long.overlapMs)
-        assertEquals(0, long.incomingStartMs)
-        assertEquals(16_000, long.incomingBeatMs)
-        assertEquals(172_000L, plan(188_000)?.launchMs())
-        assertEquals(188_000L, plan(188_000)?.outgoingBeatMs)
+        assertEquals(24_000, long.incomingStartMs)
+        assertEquals(40_000, long.incomingBeatMs)
+        assertEquals(168_000L, plan(188_000)?.launchMs())
         assertNull(plan(200_000, to.copy(beatsMs = (0L..200_000 step 650).toList())))
     }
 
@@ -482,30 +458,6 @@ class CrossfadePlanTest {
     }
 
     @Test
-    fun `a matching grid cannot justify skipping an opening verse or the final chorus`() {
-        val fade = assertNotNull(Crossfade.plan(queue(song("a"), song("b")), 200_000))
-        val grid = TrackStructure(200_000, (0L..200_000 step 500).toList(), (0L..200_000 step 2_000).toList())
-        val from = grid.copy(sections = listOf(TrackSection(160_000, 200_000, "chorus")))
-        for (start in listOf(6_000L, 72_000L)) {
-            val to = grid.copy(sections = listOf(TrackSection(0, start, "verse"),
-                TrackSection(start, start + 16_000, "inst")))
-            val choice = StructureMix.plan(from, to, 200_000, fade, 0)
-            assertNull(choice.mix)
-            assertTrue("skip music" in choice.detail)
-            assertEquals(0, StructureMix.crossfade(from, to, 200_000, fade, 0).cueMs)
-        }
-        val instrumental = grid.copy(sections = listOf(TrackSection(0, 16_000, "intro")))
-        val early = grid.copy(sections = listOf(TrackSection(148_000, 174_000, "outro")))
-        assertNull(StructureMix.plan(early, instrumental, 200_000, fade, 0).mix)
-        assertNotNull(StructureMix.plan(early.copy(audioLevels = TrackAudioLevels(lastSoundMs = 174_000)),
-            instrumental, 200_000, fade, 0).mix)
-        val withChorus = grid.copy(sections = listOf(TrackSection(174_000, 190_000, "inst"),
-            TrackSection(190_000, 200_000, "chorus")))
-        val verse = grid.copy(sections = listOf(TrackSection(0, 24_000, "verse")))
-        assertNull(StructureMix.plan(withChorus, verse, 200_000, fade, 0).mix)
-    }
-
-    @Test
     fun `AutoMix rejects matching phrases with simultaneous vocals and limits the fallback fade`() {
         val fade = assertNotNull(Crossfade.plan(queue(song("a"), song("b")), 200_000))
         val grid = TrackStructure(200_000, (0L..200_000 step 500).toList(), (0L..200_000 step 2_000).toList())
@@ -518,14 +470,6 @@ class CrossfadePlanTest {
         val fallback = StructureMix.crossfade(from, to, 200_000, fade, 0)
         assertTrue(fallback.fadeMs in 1_200..1_500)
         assertEquals(200_000, fallback.startMs + fallback.fadeMs)
-        assertTrue(fallback.window().vocalOverlap)
-        val envelope = FadeEnvelope(fallback.fadeMs, true, null, fallback.startMs, false, fallback.vocalOverlap)
-        assertEquals(0f, envelope.levels(0.25f, 0.0).incoming)
-        assertEquals(0f, envelope.levels(0.75f, 0.0).outgoing)
-        for (step in 0..100) {
-            val (a, b) = envelope.levels(step / 100f, 0.0)
-            assertEquals(1f, a * a + b * b, 0.00001f)
-        }
 
         val outro = from.copy(sections = listOf(
             TrackSection(150_000, 190_000, "chorus"), TrackSection(190_000, 200_000, "outro"),
@@ -589,9 +533,7 @@ class CrossfadePlanTest {
         assertEquals(-100L, corrected.phaseErrorMs(corrected.launchMs(), corrected.incomingStartMs - 100.0))
 
         val unstable = to.copy(beatOffsetsMs = beats.mapIndexed { i, _ -> if (i % 2 == 0) -45L else 75L })
-        val short = assertNotNull(StructureMix.plan(from, unstable, 200_000, fade, 0).mix)
-        assertEquals(0L, short.phaseAdvanceMs)
-        assertEquals(1, short.bars)
+        assertEquals(nominal, StructureMix.plan(from, unstable, 200_000, fade, 0).mix)
         val slightlySlower = to.copy(beatsMs = beats.map { it + it / 1_600 }, downbeatsMs = bars.map { it + it / 1_600 })
         assertEquals(1.0, assertNotNull(StructureMix.plan(from, slightlySlower, 200_000, fade, 0).mix).tempoRatio)
     }
@@ -631,7 +573,7 @@ class CrossfadePlanTest {
     }
 
     @Test
-    fun `crossfade preserves long intros but can skip measured silence to reach the first vocal`() {
+    fun `crossfade uses the outgoing section and ends at the first vocal without a beat grid`() {
         val fade = assertNotNull(Crossfade.plan(queue(song("a"), song("b")), 200_000))
         val from = TrackStructure(200_000, sections = listOf(TrackSection(170_000, 198_000, "outro")))
         val to = TrackStructure(200_000, sections = listOf(TrackSection(0, 23_500, "intro"),
@@ -639,15 +581,12 @@ class CrossfadePlanTest {
         val plan = StructureMix.crossfade(from, to, 200_000, fade, 0)
         assertEquals(196_500, plan.startMs)
         assertEquals(1_500, plan.fadeMs)
-        assertEquals(0, plan.cueMs)
-        assertNull(plan.incomingVocalMs)
+        assertEquals(22_000, plan.cueMs)
+        assertEquals(23_500, plan.incomingVocalMs)
 
-        val silent = to.copy(audioLevels = TrackAudioLevels(firstSoundMs = 20_000))
-        val late = StructureMix.crossfade(from, silent, 200_000,
-            Crossfade.audibleEdges(fade, 200_000, from, silent), 191_000)
+        val late = StructureMix.crossfade(from, to, 200_000, fade, 191_000)
         assertTrue(late.startMs >= 191_000)
         assertEquals(23_500, late.cueMs + late.fadeMs)
-        assertEquals(23_500, late.incomingVocalMs)
         assertEquals(fade.copy(startMs = 198_500, fadeMs = 1_500),
             StructureMix.crossfade(null, to.copy(durationMs = 196_000), 200_000, fade, 0))
     }
@@ -657,14 +596,14 @@ class CrossfadePlanTest {
         val fade = assertNotNull(Crossfade.plan(queue(song("a"), song("b")), 200_000))
         val grid = TrackStructure(200_000, (0L..200_000 step 500).toList(), (0L..200_000 step 2_000).toList())
         val from = grid.copy(sections = listOf(TrackSection(160_000, 200_000, "outro")))
-        val to = grid.copy(sections = listOf(TrackSection(8_000, 26_000, "inst"),
+        val to = grid.copy(sections = listOf(TrackSection(0, 8_000, "verse"), TrackSection(8_000, 26_000, "inst"),
             TrackSection(26_000, 56_000, "verse")))
         fun levels(dip: Long) = TrackAudioLevels(stepMs = 500,
             momentaryLufs = (0L..200_000 step 500).map { if (it == dip) -30.0 else -15.0 })
 
         assertEquals(8_000L, StructureMix.plan(from, to, 200_000, fade, 0).mix?.incomingStartMs)
         val selected = StructureMix.plan(from.copy(audioLevels = levels(192_000)),
-            to.copy(audioLevels = levels(16_000).copy(firstSoundMs = 8_000)), 200_000, fade, 0)
+            to.copy(audioLevels = levels(16_000)), 200_000, fade, 0)
         assertEquals(10_000L, selected.mix?.incomingStartMs)
     }
 }
@@ -771,9 +710,9 @@ class CrossfadePlayerTest {
                     val beats = (0..247_000 step 500).joinToString()
                     val bars = (0..246_000 step 2_000).joinToString()
                     return MockResponse().setBody("""{"subsonic-response":{"status":"ok","platterAutoMix":{
-                        "pending":[],"tracks":{"03":{"durationMs":244689,"audioLevels":{"lastSoundMs":208000},"beatsMs":[$beats],"downbeatsMs":[$bars],"sections":[
+                        "pending":[],"tracks":{"03":{"durationMs":244689,"beatsMs":[$beats],"downbeatsMs":[$bars],"sections":[
                         {"startMs":150000,"endMs":180000,"label":"chorus"},{"startMs":180000,"endMs":208000,"label":"inst"}]},
-                        "27":{"durationMs":247171,"audioLevels":{"firstSoundMs":14000},"beatsMs":[$beats],"downbeatsMs":[14000,16000,18000,20000,22000,24000,26000,28000,30000],
+                        "27":{"durationMs":247171,"beatsMs":[$beats],"downbeatsMs":[14000,16000,18000,20000,22000,24000,26000,28000,30000],
                         "sections":[{"startMs":0,"endMs":30000,"label":"intro"},
                         {"startMs":30000,"endMs":56000,"label":"chorus"}]}}}}}""")
                 }
@@ -834,8 +773,7 @@ class CrossfadePlayerTest {
             "03" to TrackStructure(244_689, (220_000L..242_000 step 500).toList(), (220_000L..242_000 step 2_000).toList(),
                 listOf(TrackSection(220_000, 242_000, "outro"))),
             "27" to TrackStructure(247_171, (0L..22_400 step 350).toList(), (0L..22_400 step 1_400).toList(),
-                listOf(TrackSection(0, 22_400, "intro"), TrackSection(22_400, 50_000, "verse")),
-                audioLevels = TrackAudioLevels(firstSoundMs = 20_000)),
+                listOf(TrackSection(0, 22_400, "intro"), TrackSection(22_400, 50_000, "verse"))),
         ))
         player.play(trialPair().onEach { it.title = "untagged fixture" }, positionMs = 214_000)
         waitFor(what = "the outgoing track to play before seeking toward the overlap") {
@@ -934,12 +872,12 @@ class CrossfadePlayerTest {
     @Test
     fun `libvlc applies opposite tempo changes and returns to native speed after the vocal handoff`() = withTrialStreams { player, _ ->
         player.setStructures(mapOf(
-            "03" to TrackStructure(244_689, (222_000L..234_000 step 500).toList(), (222_000L..234_000 step 2_000).toList(),
-                listOf(TrackSection(222_000, 233_000, "outro")), audioLevels = TrackAudioLevels(lastSoundMs = 230_000)),
+            "03" to TrackStructure(244_689, (220_000L..232_000 step 500).toList(), (220_000L..232_000 step 2_000).toList(),
+                listOf(TrackSection(220_000, 231_000, "outro"))),
             "27" to TrackStructure(247_171, (0L..6_560 step 410).toList(), (0L..6_560 step 1_640).toList(),
                 listOf(TrackSection(0, 6_560, "intro"), TrackSection(6_560, 45_000, "verse"))),
         ))
-        player.play(trialPair(), positionMs = 218_000)
+        player.play(trialPair(), positionMs = 216_000)
         waitFor(what = "the outgoing track to speed up before the cue") {
             player.state.value.current?.id == "03" && player.incomingPlaybackRate > 1.03f
         }
@@ -963,9 +901,9 @@ class CrossfadePlayerTest {
         waitFor(what = "the first track to play without an exit cue") { player.state.value.positionMs >= 174_800 }
         player.setStructures(result.tracks.orEmpty())
         waitFor(what = "the timeline to show the early sixteen-second mix") {
-            player.state.value.upcomingOverlap == TimelineOverlap(192_000L..208_000L, FadeMode.AutoMix)
+            player.state.value.upcomingOverlap == TimelineOverlap(188_000L..204_000L, FadeMode.AutoMix)
         }
-        waitFor(timeoutMs = 20_000, what = "the last second before the prepared transition") { player.state.value.positionMs >= 191_100 }
+        waitFor(what = "the last second before the prepared transition") { player.state.value.positionMs >= 187_100 }
         val tracks = result.tracks.orEmpty()
         val from = assertNotNull(tracks["03"])
         player.setStructures(tracks + ("03" to from.copy(audioLevels = TrackAudioLevels(lastSoundMs = 244_000))))

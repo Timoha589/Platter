@@ -23,9 +23,14 @@ internal data class AutoMixTransition(val window: FadeWindow, val beats: BeatMix
             val selection = AutoMixPlanner.beatMix(
                 from, to, durationMs, standard, fromAnalysis, toAnalysis, positionMs + AutoMixPlanner.PLAN_LEAD_MS,
             )
-            val window = selection.window ?: return null
-            if (selection.mix == null && window == standard.shortFallback()) return null
-            return AutoMixTransition(window, selection.mix, selection.detail)
+            val beats = selection.mix
+            if (beats != null) {
+                val start = beats.launchMs()
+                val span = beats.fadeDurationMs(start, durationMs, standard.fadeMs)
+                return AutoMixTransition(FadeWindow(start, span, beats.incomingStartMs, beats.incomingDurationMs), beats, selection.detail)
+            }
+            return fallback(fromAnalysis, toAnalysis, durationMs, to.duration?.times(1_000L), standard, positionMs)
+                ?.copy(detail = selection.detail)
         }
 
         fun fallback(

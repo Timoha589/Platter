@@ -5,6 +5,7 @@ import com.platter.desktop.api.AutoMixSource
 import com.platter.desktop.api.Credentials
 import com.platter.desktop.api.SubsonicClient
 import com.platter.desktop.api.SubsonicException
+import com.platter.desktop.api.allArtistTracks
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.MockResponse
@@ -24,6 +25,39 @@ class SubsonicClientTest {
 
     private fun client(salt: String = "abc") =
         SubsonicClient(Credentials(server.url("/").toString(), "tim", Auth.token("secret", salt), salt))
+
+    @Test
+    fun `artist library merges paged credits and missing album songs in release order`() = runBlocking {
+        fun reply(payload: String) {
+            server.enqueue(MockResponse().setBody("""{"subsonic-response":{"status":"ok",$payload}}"""))
+        }
+        reply(""""artist":{"id":"a","name":"Sky","album":[
+            {"id":"early","songCount":1,"releaseDate":{"year":2024,"month":3,"day":1}},
+            {"id":"late","songCount":2,"releaseDate":{"year":2024,"month":10,"day":20}}
+        ]}""")
+        val older = (1..500).joinToString(",") { """{"id":"s$it","artistId":"a","year":2001}""" }
+        reply(""""searchResult3":{"song":[$older]}""")
+        reply(""""searchResult3":{"song":[
+            {"id":"s501","artistId":"a","year":2001},
+            {"id":"early","artist":"Sky","albumId":"early"},
+            {"id":"guest","displayArtist":"Moon feat. Sky","year":2025},
+            {"id":"unrelated","artist":"Skyline","title":"Sky","year":2026},
+            {"id":"late","artist":"Sky","albumId":"late","year":2024},
+            {"id":"undated","artist":"Sky"}
+        ]}""")
+        reply(""""searchResult3":{}""")
+        reply(""""album":{"song":[{"id":"late","artist":"Sky","albumId":"late"},
+            {"id":"extra","artist":"Sky"}]}""")
+
+        val songs = client().allArtistTracks("a").second
+        assertEquals(506, songs.size)
+        assertEquals(listOf("guest", "late", "extra", "early"), songs.take(4).map { it.id })
+        assertEquals("undated", songs.last().id)
+        assertEquals(songs.size, songs.distinctBy { it.id }.size)
+        val requests = List(5) { server.takeRequest().requestUrl!! }
+        assertEquals(listOf("0", "500", "506"), requests.subList(1, 4).map { it.queryParameter("songOffset") })
+        assertEquals("late", requests.last().queryParameter("id"))
+    }
 
     @Test
     fun `token is md5 of password plus salt`() {

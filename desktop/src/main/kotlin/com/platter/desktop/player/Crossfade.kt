@@ -16,8 +16,6 @@ data class CrossfadePlan(
     val cueMs: Long = 0,
     val cueRecordingDurationMs: Long? = null,
     val incomingVocalMs: Long? = null,
-    val vocalOverlap: Boolean = false,
-    val releaseMs: Long? = null,
 )
 
 /**
@@ -79,10 +77,9 @@ object Crossfade {
         com.platter.automix.bassGains(elapsedMs, overlapMs, beatPeriodMs)
 }
 
-internal fun CrossfadePlan.window() = FadeWindow(startMs, fadeMs, cueMs, cueRecordingDurationMs, incomingVocalMs, vocalOverlap, releaseMs)
+internal fun CrossfadePlan.window() = FadeWindow(startMs, fadeMs, cueMs, cueRecordingDurationMs, incomingVocalMs)
 
 internal fun CrossfadePlan.withWindow(window: FadeWindow) = copy(
     startMs = window.startMs, fadeMs = window.fadeMs, cueMs = window.cueMs,
     cueRecordingDurationMs = window.cueRecordingDurationMs, incomingVocalMs = window.incomingVocalMs,
-    vocalOverlap = window.vocalOverlap, releaseMs = window.releaseMs,
 )

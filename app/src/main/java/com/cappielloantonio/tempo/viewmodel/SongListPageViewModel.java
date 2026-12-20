@@ -11,6 +11,7 @@ import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.Observer;
 
 import com.cappielloantonio.tempo.repository.ArtistRepository;
+import com.cappielloantonio.tempo.repository.ArtistTracks;
 import com.cappielloantonio.tempo.repository.SongRepository;
 import com.cappielloantonio.tempo.subsonic.models.AlbumID3;
 import com.cappielloantonio.tempo.subsonic.models.ArtistID3;
@@ -59,6 +60,12 @@ public class SongListPageViewModel extends AndroidViewModel {
     }
 
     public LiveData<List<Child>> getSongList() {
+        if (Constants.MEDIA_BY_ARTIST.equals(title)) {
+            if (songList == null || (songList.isInitialized() && songList.getValue() == null)) {
+                songList = ArtistTracks.load(this, artist);
+            }
+            return songList;
+        }
         songList = new MutableLiveData<>(new ArrayList<>());
 
         switch (title) {
@@ -68,9 +75,6 @@ public class SongListPageViewModel extends AndroidViewModel {
                 genrePage = 0;
                 genreLoading = false;
                 loadGenrePage();
-                break;
-            case Constants.MEDIA_BY_ARTIST:
-                songList = artistRepository.getTopSongs(artist.getName(), 50);
                 break;
             case Constants.MEDIA_COLLABORATIONS:
                 songList = artistRepository.getCollaborations(artist.getName());

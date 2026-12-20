@@ -26,11 +26,14 @@ class EqualizerProcessor : BaseAudioProcessor() {
     internal var mixBassGain: Float? = null
     @Volatile
     internal var mixDamping: Float? = null
+    @Volatile
+    internal var mixMidCutDb: Float = 0f
 
     // Worked out on the playback thread whenever the settings' version moves on.
     private var version = -1
     private var appliedBassGain: Float? = null
     private var appliedDamping: Float? = null
+    private var appliedMidCutDb = 0f
     private var active = false
     private var preamp = 1f
     private var bandCount = 0
@@ -106,10 +109,12 @@ class EqualizerProcessor : BaseAudioProcessor() {
         val now = PlatterEqualizer.version
         val bass = mixBassGain
         val damping = mixDamping
-        if (now == version && bass == appliedBassGain && damping == appliedDamping) return
+        val mids = mixMidCutDb
+        if (now == version && bass == appliedBassGain && damping == appliedDamping && mids == appliedMidCutDb) return
         version = now
         appliedBassGain = bass
         appliedDamping = damping
+        appliedMidCutDb = mids
 
         val settings = PlatterEqualizer.settings
         if (!settings.enabled && bass == null && damping == null) {
@@ -120,12 +125,12 @@ class EqualizerProcessor : BaseAudioProcessor() {
         val channels = inputAudioFormat.channelCount
         val gains = settings.gains().mapIndexed { band, gain ->
             val base = if (settings.enabled) gain else 0f
-            transitionBandGain(base, band, bass ?: 1f, damping ?: 0f, clearMids = bass != null && damping != null)
+            transitionBandGain(base, band, bass ?: 1f, damping ?: 0f, mids)
         }
 
         // Keep the transition bands in place so their filter memory survives gain changes.
         val bands = gains.indices.filter {
-            (abs(gains[it]) >= 0.05f || bass != null && it < 2 || damping != null && (it >= 5 || bass != null && it in 3..4)) &&
+            (abs(gains[it]) >= 0.05f || bass != null && it < 2 || damping != null && it >= 3) &&
                 EqSettings.FREQUENCIES[it] < rate * 0.45f
         }
         val preampDb = if (settings.enabled) settings.preamp else 0f

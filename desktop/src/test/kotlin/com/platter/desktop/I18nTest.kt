@@ -174,6 +174,32 @@ class I18nTest {
     }
 
     @Test
+    fun `the artist link opens all tracks and back returns to popular`() = FakeSubsonic().use { fake ->
+        val out = File("build/screenshots").apply { mkdirs() }
+        runDesktopComposeUiTest(1280, 1000) {
+            val app = app(fake, "ru")
+            try {
+                app.navigate(Screen.Artist("ar0"))
+                open(app)
+                onNodeWithText("Популярные").assertExists()
+                ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(out, "artist-popular.png"))
+                onNodeWithText("Показать все").performClick()
+                step()
+                assertEquals(Screen.ArtistTracks("ar0"), app.screen)
+                assertEquals(app.screen, app.screen.toSaved().toScreen())
+                onNodeWithText("Все треки").assertExists()
+                onNodeWithText("5 треков").assertExists()
+                ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(out, "artist-tracks.png"))
+                app.back()
+                step()
+                onNodeWithText("Популярные").assertExists()
+            } finally {
+                app.shutdown()
+            }
+        }
+    }
+
+    @Test
     fun `choosing a language in settings redraws the window and keeps the choice`() = FakeSubsonic().use { fake ->
         runDesktopComposeUiTest(1280, 1800) {
             val app = app(fake)

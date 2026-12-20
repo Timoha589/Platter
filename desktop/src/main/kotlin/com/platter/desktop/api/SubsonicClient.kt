@@ -263,10 +263,8 @@ class SubsonicClient(val credentials: Credentials, http: OkHttpClient = defaultH
         return SongLyrics(null, plain)
     }
 
-    /** AutoMix never falls back to a title search, which can return a different recording. */
-    internal suspend fun structuredLyrics(id: String, requireExtension: Boolean = false): StructuredLyrics? {
+    private suspend fun structuredLyrics(id: String): StructuredLyrics? {
         val versions = extensionVersions()["songLyrics"]
-        if (requireExtension && versions == null) return null
         val enhanced = versions.orEmpty().any { it >= 2 }
         return LyricsPicker.pick(call { it.getLyricsBySongId(params, id, true.takeIf { enhanced }) }.lyricsList)
     }

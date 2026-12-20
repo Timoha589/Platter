@@ -26,6 +26,7 @@ import com.platter.automix.FadeEnvelope
 import com.platter.automix.FadeWindow
 import com.platter.automix.MixTempo
 import com.platter.automix.TrackStructure
+import com.platter.automix.matchingDuration
 import com.platter.automix.shortFallback
 import com.platter.search.RecordingMetadata
 import kotlin.math.abs
@@ -744,7 +745,7 @@ internal class Crossfader(
     private fun startIncoming(armed: Plan, cueMs: Long) {
         phase = Phase.FADING
         toStarted = false
-        cueSync.reset(armed.startMs, armed.window.fadeMs)
+        cueSync.reset(armed.startMs, armed.window.fadeMs, minimumOverlapMs(armed))
         seekIncoming(armed, cueMs)
         refresh()
     }
@@ -813,11 +814,15 @@ internal class Crossfader(
                 end()
                 return
             }
+            // The main player has already advanced, so the outgoing analysis may have left the cache.
+            val inputs = plannedFor?.takeIf { it.base.fromId == armed.fromId && it.base.toId == armed.toId }
             fadeEnvelope = FadeEnvelope(tailAtStartMs, autoMixOn, beats, position,
-                com.cappielloantonio.tempo.BuildConfig.AUTOMIX_BASS_MIDPOINT, armed.window.vocalOverlap, armed.window.releaseMs)
+                com.cappielloantonio.tempo.BuildConfig.AUTOMIX_BASS_MIDPOINT,
+                (analysis[armed.fromId] ?: inputs?.fromAnalysis).matchingDuration(naturalEnd),
+                (analysis[armed.toId] ?: inputs?.toAnalysis).matchingDuration(player.duration.takeIf { it > 0 } ?: armed.toDurationMs),
+                player.currentPosition)
             if (beats?.outgoingBeatPeriodMs != null) {
                 val center = if (fadeEnvelope.terminalBass) "final downbeat"
-                    else if (fadeEnvelope.lateVocalExit) "vocal exit"
                     else fadeEnvelope.bassCenterMs?.let { "downbeat +${it.roundToLong()}ms" } ?: "midpoint"
                 Log.d(TAG, "AutoMix bass handoff: $center over ${fadeEnvelope.bassWidthMs?.roundToLong()}ms")
             }
@@ -843,7 +848,10 @@ internal class Crossfader(
             playerEqualizer.mixBassGain = incoming
             helperEqualizer?.mixBassGain = outgoing
         }
-        if (autoMixOn) helperEqualizer?.mixDamping = levels.highCut
+        if (autoMixOn) {
+            helperEqualizer?.mixDamping = levels.highCut
+            helperEqualizer?.mixMidCutDb = levels.midCutDb
+        }
         val (incoming, outgoing) = levels
         h.volume = outVolume * outgoing
         ReplayGainUtil.setFade(player, incoming)
@@ -857,7 +865,8 @@ internal class Crossfader(
     }
 
     private fun minimumOverlapMs(armed: Plan): Long =
-            if (autoMixOn) MIN_FADE_MS else AutoMixPlanner.minimumPlayableCrossfadeMs(armed.window.fadeMs)
+            if (autoMixOn) armed.mix?.beats?.minimumOverlapMs ?: MIN_FADE_MS
+            else AutoMixPlanner.minimumPlayableCrossfadeMs(armed.window.fadeMs)
 
     private fun readyForFade(armed: Plan, h: ExoPlayer, position: Long): Boolean {
         val mix = armed.mix ?: return player.isPlaying && position >= armed.startMs
@@ -941,6 +950,7 @@ internal class Crossfader(
         playerEqualizer.mixBassGain = null
         helperEqualizer?.mixBassGain = null
         helperEqualizer?.mixDamping = null
+        helperEqualizer?.mixMidCutDb = 0f
     }
 
     private fun finishFade() {

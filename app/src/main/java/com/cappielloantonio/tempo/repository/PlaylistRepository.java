@@ -85,6 +85,16 @@ public class PlaylistRepository {
         return songs;
     }
 
+    /** The chooser only needs a flag, not a retained copy of every playlist. */
+    public LiveData<Boolean> containsSong(String playlistId, String songId) {
+        MutableLiveData<Boolean> present = new MutableLiveData<>();
+        fetchPlaylist(playlistId, playlist -> {
+            List<Child> entries = playlist != null ? playlist.getEntries() : null;
+            present.setValue(entries != null && entries.stream().anyMatch(song -> songId.equals(song.getId())));
+        });
+        return present;
+    }
+
     private void fetchPlaylist(String id, Consumer<PlaylistWithSongs> result) {
         App.getSubsonicClientInstance(false)
                 .getPlaylistClient()

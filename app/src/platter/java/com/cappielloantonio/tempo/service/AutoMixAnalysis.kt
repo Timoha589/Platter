@@ -4,16 +4,11 @@ import android.os.Handler
 import android.os.Looper
 import com.cappielloantonio.tempo.App
 import com.cappielloantonio.tempo.subsonic.RetrofitClient
-import com.cappielloantonio.tempo.subsonic.base.ApiResponse
-import com.cappielloantonio.tempo.subsonic.models.StructuredLyrics
-import com.cappielloantonio.tempo.util.LyricsUtil
 import com.cappielloantonio.tempo.util.NetworkUtil
-import com.cappielloantonio.tempo.util.OpenSubsonicExtensionsUtil
 import com.cappielloantonio.tempo.util.Preferences
 import com.google.gson.annotations.SerializedName
 import com.platter.automix.AutoMixResponse
 import com.platter.automix.TrackStructure
-import com.platter.automix.VocalTiming
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
@@ -22,14 +17,6 @@ import retrofit2.http.Query
 import retrofit2.http.QueryMap
 import retrofit2.http.Url
 import java.util.concurrent.TimeUnit
-
-internal fun StructuredLyrics.vocalTiming(durationMs: Long) = VocalTiming.from(
-    durationMs, kind, synced, offset,
-    line.orEmpty().map { row -> row?.takeUnless { it.value.isNullOrBlank() }?.start },
-    cueLine.orEmpty().filterNotNull().flatMap { row ->
-        row.cue.orEmpty().filterNotNull().map { VocalTiming.Cue(row.index, it.start, it.end) }
-    },
-)
 
 /** Analysis is optional and its requests never hold up playback. */
 internal class AutoMixAnalysis(private val onChanged: () -> Unit) {
@@ -47,8 +34,6 @@ internal class AutoMixAnalysis(private val onChanged: () -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
     private val retry = Runnable { request() }
     private var call: Call<Envelope>? = null
-    private val lyricCalls = mutableMapOf<String, Call<ApiResponse>>()
-    private val lyricsChecked = mutableSetOf<String>()
     private var account: Pair<String, String>? = null
     private var routes = emptyList<String>()
     private var ids = emptyList<String>()
@@ -71,7 +56,6 @@ internal class AutoMixAnalysis(private val onChanged: () -> Unit) {
         if (nextAccount != account) {
             ready = emptyMap()
             pending = emptySet()
-            lyricsChecked.clear()
             preferredRoute = null
         }
         if (nextRoutes != routes) preferredRoute = null
@@ -80,8 +64,6 @@ internal class AutoMixAnalysis(private val onChanged: () -> Unit) {
         ids = wanted
         ready = ready.filterKeys { it in ids }
         pending = pending.intersect(ids.toSet())
-        lyricsChecked.retainAll(ids.toSet())
-        requestLyrics()
         request()
     }
 
@@ -90,45 +72,12 @@ internal class AutoMixAnalysis(private val onChanged: () -> Unit) {
         ids = emptyList()
         ready = emptyMap()
         pending = emptySet()
-        lyricsChecked.clear()
     }
 
     private fun cancelRequest() {
         handler.removeCallbacks(retry)
         call?.cancel()
         call = null
-        lyricCalls.values.forEach { it.cancel() }
-        lyricCalls.clear()
-    }
-
-    private fun requestLyrics() {
-        if (ready.isEmpty() || NetworkUtil.isOffline() || !OpenSubsonicExtensionsUtil.isSongLyricsExtensionAvailable()) return
-        for (id in ids.take(2)) {
-            val durationMs = ready[id]?.durationMs ?: continue
-            if (id in lyricsChecked || id in lyricCalls) continue
-            val request = App.getSubsonicClientInstance(false).openClient.getLyricsBySongId(id)
-            request.timeout().timeout(5, TimeUnit.SECONDS)
-            lyricCalls[id] = request
-            request.enqueue(object : Callback<ApiResponse> {
-                override fun onResponse(call: Call<ApiResponse>, response: Response<ApiResponse>) {
-                    response.errorBody()?.close()
-                    if (lyricCalls[id] !== call) return
-                    lyricCalls.remove(id)
-                    val track = ready[id]?.takeIf { it.durationMs == durationMs } ?: return
-                    lyricsChecked.add(id)
-                    val result = response.body()?.subsonicResponse?.takeIf { it.status == "ok" } ?: return
-                    val timing = LyricsUtil.pick(result.lyricsList)?.vocalTiming(durationMs) ?: return
-                    ready = ready + (id to track.copy(vocalTiming = timing))
-                    onChanged()
-                }
-
-                override fun onFailure(call: Call<ApiResponse>, error: Throwable) {
-                    if (lyricCalls[id] !== call) return
-                    lyricCalls.remove(id)
-                    lyricsChecked.add(id)
-                }
-            })
-        }
     }
 
     private fun request() {
@@ -176,16 +125,7 @@ internal class AutoMixAnalysis(private val onChanged: () -> Unit) {
                     return
                 }
                 val previous = ready
-                ready = ready + analysis.tracks.orEmpty().filterKeys { it in missing }.mapValues { (id, track) ->
-                    val old = previous[id]
-                    if (old?.durationMs == track.durationMs) track.copy(vocalTiming = old.vocalTiming)
-                    else {
-                        lyricCalls.remove(id)?.cancel()
-                        lyricsChecked.remove(id)
-                        track
-                    }
-                }
-                requestLyrics()
+                ready = ready + analysis.tracks.orEmpty().filterKeys { it in missing }
                 pending = analysis.pending.orEmpty().intersect(missing.toSet())
                 if (pending.isNotEmpty()) handler.postDelayed(retry, PENDING_MS)
                 if (previous != ready) onChanged()

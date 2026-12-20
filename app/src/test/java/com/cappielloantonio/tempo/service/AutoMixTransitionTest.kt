@@ -1,7 +1,5 @@
 package com.cappielloantonio.tempo.service
 
-import com.cappielloantonio.tempo.subsonic.models.StructuredLyrics
-import com.google.gson.Gson
 import com.platter.automix.AutoMixPlanner
 import com.platter.automix.AutoMixPlanner.CueStatus
 import com.platter.automix.FadeWindow
@@ -39,22 +37,6 @@ class AutoMixTransitionTest {
     }
 
     @Test
-    fun `timed words survive a misleading quiet edge and a cue aimed at the first verse`() {
-        val layer = Gson().fromJson("""
-            {"kind":"main","synced":true,"offset":100,"line":[{"start":100,"value":"first"}],
-             "cueLine":[{"index":0,"cue":[{"start":100,"end":600}]}]}
-        """.trimIndent(), StructuredLyrics::class.java)
-        val words = checkNotNull(layer.vocalTiming(durationMs))
-        assertEquals(0L, words.words.single().start)
-        val incoming = to.copy(vocalTiming = words, audioLevels = TrackAudioLevels(firstSoundMs = 2_000))
-        val result = checkNotNull(plan(from, incoming))
-        assertEquals(0L, result.window.cueMs)
-        assertTrue("vocals=" in result.detail)
-        layer.kind = "translation"
-        assertNull(layer.vocalTiming(durationMs))
-    }
-
-    @Test
     fun `measured silence can guide a fade without a beat grid`() {
         val outgoing = TrackStructure(durationMs, audioLevels = TrackAudioLevels(lastSoundMs = 46_000))
         val incoming = TrackStructure(durationMs, audioLevels = TrackAudioLevels(firstSoundMs = 1_000))
@@ -63,22 +45,6 @@ class AutoMixTransitionTest {
         assertEquals(44_500L, mix.window.startMs)
         assertEquals(46_000L, mix.endMs)
         assertEquals(1_000L, mix.window.cueMs)
-        assertTrue("skip=0ms trimmedSilence=3000ms" in mix.detail)
-    }
-
-    @Test
-    fun `Android uses the shared half time pulse and the exact ranked cue`() {
-        val fast = structure(250, TrackSection(0, 16_000, "intro"))
-        val outgoing = from.copy(beatOffsetsMs = from.beatsMs!!.map { 0L })
-        val incoming = fast.copy(beatOffsetsMs = fast.beatsMs!!.mapIndexed { i, _ -> if (i % 2 == 0) 24L else null })
-        val selected = checkNotNull(plan(outgoing, incoming))
-        val beats = checkNotNull(selected.beats)
-        assertEquals(1.0, beats.tempoRatio, 0.00001)
-        assertEquals(24L, selected.window.cueMs)
-        assertEquals(beats.launchMs(), selected.window.startMs)
-        assertEquals(beats.outgoingBeatMs, selected.endMs)
-        assertTrue("pulse 1:2" in selected.detail)
-        assertTrue("second:" in selected.detail)
     }
 
     @Test
@@ -89,17 +55,6 @@ class AutoMixTransitionTest {
         val mix = checkNotNull(plan(from, incoming))
         assertNull(mix.beats)
         assertEquals(10_000L, mix.window.fadeMs)
-        assertEquals(durationMs, mix.endMs)
-    }
-
-    @Test
-    fun `a vocal clash keeps the narrow handoff even at the default fallback cue`() {
-        val chorus = structure(500, TrackSection(32_000, durationMs, "chorus"))
-        val verse = structure(500, TrackSection(0, durationMs, "verse"))
-        val mix = checkNotNull(plan(chorus, verse))
-        assertNull(mix.beats)
-        assertTrue(mix.window.vocalOverlap)
-        assertEquals(0L, mix.window.cueMs)
         assertEquals(durationMs, mix.endMs)
     }
 
@@ -121,10 +76,7 @@ class AutoMixTransitionTest {
         assertEquals(238_771L, beats.outgoingBeatMs)
         assertEquals(975L, beats.incomingBeatMs)
         assertEquals(minOf(duration, analysed.window.startMs + base.fadeMs), analysed.endMs)
-        val later = checkNotNull(AutoMixTransition.plan(outgoing, incoming, duration, base, null, null, 238_000))
-        assertTrue(later.window.startMs >= 238_000 + AutoMixPlanner.PLAN_LEAD_MS)
-        assertEquals(975L, checkNotNull(later.beats).incomingBeatMs)
-        assertNull(AutoMixTransition.plan(outgoing, incoming, duration, base, null, null, 239_000))
+        assertNull(AutoMixTransition.plan(outgoing, incoming, duration, base, null, null, 238_000))
     }
 
     @Test

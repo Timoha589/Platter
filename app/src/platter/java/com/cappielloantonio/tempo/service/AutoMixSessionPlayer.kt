@@ -1,6 +1,7 @@
 package com.cappielloantonio.tempo.service
 
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.ForwardingSimpleBasePlayer
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -8,9 +9,20 @@ import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
+// Clearing the queue can leave ExoPlayer's loading flag set until its next update.
+// ForwardingSimpleBasePlayer validates this pair inside super.getState(), before we can edit it.
+@UnstableApi
+private class SessionDeck(player: Player) : ForwardingPlayer(player) {
+    override fun isLoading(): Boolean =
+        when (playbackState) {
+            Player.STATE_BUFFERING, Player.STATE_READY -> super.isLoading()
+            else -> false
+        }
+}
+
 /** Keeps the audible track in the media session while the main deck pre-rolls the next one muted. */
 @UnstableApi
-internal class AutoMixSessionPlayer(player: Player) : ForwardingSimpleBasePlayer(player) {
+internal class AutoMixSessionPlayer(player: Player) : ForwardingSimpleBasePlayer(SessionDeck(player)) {
     private data class Outgoing(val index: Int, val uid: Any, val deck: Player, val shiftMs: () -> Long)
 
     private var outgoing: Outgoing? = null
@@ -26,8 +38,9 @@ internal class AutoMixSessionPlayer(player: Player) : ForwardingSimpleBasePlayer
     fun holdOutgoing(index: Int, deck: Player, shiftMs: () -> Long) {
         if (outgoing != null) return
         val window = player.currentTimeline.getWindow(index, Timeline.Window())
-        outgoing = Outgoing(index, window.uid, deck, shiftMs)
-        deck.addListener(deckListener)
+        val sessionDeck = SessionDeck(deck)
+        outgoing = Outgoing(index, window.uid, sessionDeck, shiftMs)
+        sessionDeck.addListener(deckListener)
         invalidateState()
     }
 
